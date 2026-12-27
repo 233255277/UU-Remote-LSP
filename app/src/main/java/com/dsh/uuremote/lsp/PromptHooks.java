@@ -24,8 +24,9 @@ import java.util.WeakHashMap;
  *
  * C. 隐私防护提示（独立开关）
  *    P1：控制中心 privacySecurityHintLayout（“隐私安全状态需关注”），按资源 id 强制隐藏；
- *    P2：进入桌面远控时的“被控端防窥模式未设置”浮条，由 c 的文本兜底过滤（不跳过 Presenter，
- *        避免破坏其生命周期；旧界面 H9/U 的浮条走同一个 c）。
+ *    P2：进入桌面远控时的“被控端防窥模式未设置”浮条。旧界面 H9/U 走 com.remote.app.ui.view.c；
+ *        新界面 f9.I/f9.J 走 f9.b 的提示队列（“不再提示”样式）。两处都按文案兜底过滤，
+ *        不跳过 Presenter，避免破坏其生命周期。
  *    P3：点击“隐私屏保/隐私防护”时出现、文字含“隐私防护”的引导弹窗。只按文案过滤
  *        k8.c.m（4.52）/ io.sentry.hints.i.o（4.53），不影响同一 helper 的会员弹窗。
  */
@@ -65,6 +66,7 @@ final class PromptHooks {
         hookLaggingHints(classLoader);
         hookUpdatePrompts(classLoader);
         hookTipTextFilter(classLoader);
+        hookNewTipTextFilter(classLoader);
         hookPrivacyHint(classLoader);
         hookPrivacyEducationPopup(classLoader);
     }
@@ -231,6 +233,43 @@ final class PromptHooks {
             ModuleLog.i("已挂钩浮条文本兜底: com.remote.app.ui.view.c.d/e");
         } catch (Throwable error) {
             ModuleLog.e("挂钩浮条文本兜底失败", error);
+        }
+    }
+
+    /**
+     * 新界面的提示队列 f9.b（对应源码 p083f9.C1912b）：
+     * 静态 b(queue, text, action, dismissible, duration, onClick, onDismiss, flags) 返回 long id。
+     * 4.52 的“被控端防窥模式未设置”由 f9.I 调用这里显示，之前只 Hook 了旧界面 c，因此漏掉。
+     */
+    private static void hookNewTipTextFilter(ClassLoader classLoader) {
+        Class<?> tipQueue = HookUtil.findClass(classLoader, "f9.b");
+        if (tipQueue == null) {
+            ModuleLog.i("未找到新界面提示队列 f9.b（可能当前不是新界面版本），跳过新提示兜底");
+            return;
+        }
+        try {
+            XposedRuntime.hookAllMethods(tipQueue, "b", new HookCallback() {
+                @Override
+                protected void beforeHookedMethod(HookParam param) {
+                    try {
+                        if (param.args == null || param.args.length < 2
+                                || !(param.args[1] instanceof String)) {
+                            return;
+                        }
+                        String text = (String) param.args[1];
+                        if (!isBlockedTip(text)) {
+                            return;
+                        }
+                        param.setResult(0L);
+                        ModuleLog.i("已拦截新界面提示条: " + text);
+                    } catch (Throwable error) {
+                        ModuleLog.e("新界面提示条 f9.b Hook 异常", error);
+                    }
+                }
+            });
+            ModuleLog.i("已挂钩新界面提示条文本兜底: f9.b.b");
+        } catch (Throwable error) {
+            ModuleLog.e("挂钩新界面提示条失败", error);
         }
     }
 
