@@ -1,0 +1,23 @@
+# Gradle / Android
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+
+# Signing material (keep private; never commit)
+keystore/
+keystore.properties
+*.jks
+*.keystore
+*.p12
+*.pem
+
+# Local output / caches
+.cache/
+dist/
+out/
+work/
+__pycache__/
+*.log

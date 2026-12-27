@@ -1,0 +1,86 @@
+plugins {
+    id 'com.android.application'
+}
+
+def keystorePropsFile = rootProject.file('keystore.properties')
+def keystoreProps = new Properties()
+if (keystorePropsFile.exists()) {
+    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+}
+
+// 版本号默认取自根工程 gradle.properties，可用 -PmodVersionCode/-PmodVersionName 覆盖
+def modVersionCode = (project.findProperty('modVersionCode') ?: '1').toString().toInteger()
+def modVersionName = (project.findProperty('modVersionName') ?: '1.0.0').toString()
+
+android {
+    namespace 'com.dsh.uuremote.lsp'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.dsh.uuremote.lsp'
+        minSdk 26
+        targetSdk 35
+        versionCode modVersionCode
+        versionName modVersionName
+    }
+
+    signingConfigs {
+        release {
+            storeFile rootProject.file(keystoreProps.getProperty('storeFile', 'keystore/release.jks'))
+            storePassword keystoreProps.getProperty('storePassword', '')
+            keyAlias keystoreProps.getProperty('keyAlias', 'release')
+            keyPassword keystoreProps.getProperty('keyPassword', '')
+        }
+    }
+
+    // 当前只保留 legacy（传统 Xposed API 82 jar + LSPosed New XSharedPreferences），
+    // 单 flavor 是为了给后续（如要加 modern/libxposed 102）留位置，也便于区分产物名。
+    // 产物: app/build/outputs/apk/legacy/release/app-legacy-release.apk
+    flavorDimensions += 'xposedApi'
+    productFlavors {
+        legacy {
+            dimension 'xposedApi'
+            buildConfigField 'String', 'XPOSED_VARIANT', '"legacy"'
+            buildConfigField 'String', 'XPOSED_API', '"Xposed API 82+ / New XSharedPreferences"'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+        encoding 'UTF-8'
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+
+    packaging {
+        resources {
+            excludes += ['META-INF/LICENSE*', 'META-INF/NOTICE*']
+        }
+    }
+}
+
+// 源码含中文标签/注释，强制所有 javac 以 UTF-8 读取
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+dependencies {
+    // Xposed 框架 API 仅编译期使用（compileOnly），绝不能打进 APK：
+    // 运行时由 LSPosed 注入。app/libs/xposed-api-82.jar 由 bootstrap.sh 从参考工程复制。
+    legacyCompileOnly files('libs/xposed-api-82.jar')
+}

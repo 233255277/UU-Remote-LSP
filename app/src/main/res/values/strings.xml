@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 应用名 / 模块名（LSPosed 模块列表、桌面图标、设置页标题都取这里） -->
+    <string name="app_name">UU远程 LSP 增强</string>
+    <!-- xposeddescription（模块简介） -->
+    <string name="app_desc">UU远程 LSPosed 增强模块：屏蔽提示、默认安全中转、全键盘等，本机自用。</string>
+
+    <string name="settings_placeholder">当前设置页为占位实现：仅提供模块总开关并展示已保存的配置，具体业务开关与 UI 由后续版本补充。</string>
+    <string name="settings_master_switch">启用模块（总开关）</string>
+    <string name="settings_master_summary">关闭后，所有 Hook 都应直接跳过并恢复 UU远程原生行为；默认开启。</string>
+    <string name="settings_info_title">模块信息</string>
+    <string name="settings_prefs_title">已保存的配置（SharedPreferences）</string>
+    <string name="settings_install_hint">启用方式：在 LSPosed 中启用本模块并勾选「UU远程」，然后强行停止并重新打开 UU远程。</string>
+    <string name="settings_no_xsp_warning">未检测到 LSPosed 的 New XSharedPreferences（MODE_WORLD_READABLE 被拒绝）。当前配置会写入模块私有目录，UU远程 进程可能读不到。请先在 LSPosed 中启用本模块，再回来设置；如已启用，请重启 UU远程 和本 App。</string>
+    <string name="action_refresh">刷新</string>
+    <string name="label_scope">作用域</string>
+    <string name="label_variant">构建变体</string>
+    <string name="label_prefs">配置存储</string>
+    <string name="label_storage">配置读取</string>
+
+    <!-- 正式设置页 -->
+    <string name="settings_features_title">功能开关</string>
+    <string name="settings_master_title">启用模块（总开关）</string>
+    <string name="settings_master_desc">关闭后所有功能立即失效，UU远程 恢复原生行为；重新开启后重新发起远控即可。</string>
+    <string name="settings_feature_keyboard_title">全键盘电脑键盘</string>
+    <string name="settings_feature_keyboard_desc">将远控「电脑键盘」页换成全键盘：Esc / F1-F12、符号、导航键、方向键和数字小键盘，保留组合键模式。</string>
+    <string name="settings_feature_relay_title">默认启用安全中转连接</string>
+    <string name="settings_feature_relay_desc">每次新建远控会话自动打开「使用安全中转连接」；仍可在 UU远程 的更多设置里手动关闭。</string>
+    <string name="settings_feature_peer_update_title">屏蔽「更新被控端 UU远程」提示</string>
+    <string name="settings_feature_peer_update_desc">屏蔽“需要更新被控端以使用该功能”气泡、更新倒计时及“被控端版本过低”弹窗。</string>
+    <string name="settings_feature_self_update_title">屏蔽「UU远程 自身强制更新」</string>
+    <string name="settings_feature_self_update_desc">只拦截只能“关闭应用”的强制更新；普通“新版本更新”提示保留，仍可选择“暂不更新”。不会自动下载或安装。</string>
+    <string name="settings_feature_gpu_title">屏蔽「更新被控端显卡驱动」提示</string>
+    <string name="settings_feature_gpu_desc">屏蔽卡顿诊断中的“被控端显卡驱动版本过低，请尝试升级驱动”提示。</string>
+    <string name="settings_feature_privacy_title">屏蔽「隐私防护」提示</string>
+    <string name="settings_feature_privacy_desc">屏蔽“隐私安全状态需关注”、“被控端防窥模式未设置”及“开启后支持自定义隐私防护”引导弹窗，不改变隐私屏保功能。</string>
+    <string name="settings_feature_network_title">屏蔽「网络不良 / 换网」提示</string>
+    <string name="settings_feature_network_desc">屏蔽卡顿诊断中的“网络延迟高，请尝试切换到更好的网络环境”等三类网络提示。</string>
+    <string name="settings_usage_title">使用说明</string>
+    <string name="settings_usage_text">1. 在 LSPosed 中启用本模块，作用域勾选「UU远程」。\n2. 强行停止 UU远程 后重新打开（不需要重启手机）。\n3. 本页开关即时保存；修改后重新发起远控/重新进入「电脑键盘」页即可生效，屏蔽自身强制更新需重启 UU远程 进程。\n4. 多设备远控时，安全中转在每次新会话默认开启，仍可在 App 内关闭。</string>
+</resources>

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 模块自身就是一个普通安装的 App：有设置页、能写自己的 SharedPreferences。
+         xposedmodule / xposeddescription / xposedminversion / xposedscope 等由 legacy flavor 的
+         AndroidManifest.xml 合并进来；modern flavor 用 META-INF/xposed/ 下的 module.prop。 -->
+    <application
+        android:allowBackup="false"
+        android:description="@string/app_desc"
+        android:hasCode="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.UULsp">
+
+        <!-- 设置页（占位）：可从桌面/模块列表启动；具体 UI 由 lead 后续实现 -->
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- 只读配置桥：把模块 App 的 SharedPreferences 暴露给运行在 UU远程 进程里的 Hook。
+             非敏感配置（开关等）；target 进程通过 ModulePrefs.load() 使用，也是读取失败时的兜底之一。 -->
+        <provider
+            android:name=".PrefsProvider"
+            android:authorities="com.dsh.uuremote.lsp.prefs"
+            android:exported="true"
+            android:grantUriPermissions="false"
+            android:label="@string/app_name" />
+    </application>
+
+</manifest>

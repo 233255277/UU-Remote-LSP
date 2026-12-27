@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 简单的显示器 + "U" 图标；纯矢量，无二进制资源 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M33,30 H75 A5,5 0 0 1 80,35 V63 A5,5 0 0 1 75,68 H58 V78 H68 V83 H40 V78 H50 V68 H33 A5,5 0 0 1 28,63 V35 A5,5 0 0 1 33,30 Z" />
+    <path
+        android:fillColor="@color/icon_bg"
+        android:pathData="M42,42 H46 V52 A4,4 0 0 0 50,56 H58 A4,4 0 0 0 62,52 V42 H66 V52 A8,8 0 0 1 58,60 H50 A8,8 0 0 1 42,52 Z" />
+</vector>
