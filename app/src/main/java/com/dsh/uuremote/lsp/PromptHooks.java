@@ -5,7 +5,9 @@ import android.view.View;
 import java.lang.reflect.Method;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 
 
 /**
@@ -58,6 +60,9 @@ final class PromptHooks {
     /** 记录每个浮条最近一次设置的文本（弱引用，不阻止回收）。 */
     private static final WeakHashMap<Object, String> TIP_TEXT =
             new WeakHashMap<>();
+    /** 同进程内每个隐私 Presenter 只记录一次跳过日志，避免刷屏。 */
+    private static final Set<String> sPrivacyPresenterLogged =
+            Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
 
     private PromptHooks() {
     }
@@ -67,6 +72,7 @@ final class PromptHooks {
         hookUpdatePrompts(classLoader);
         hookTipTextFilter(classLoader);
         hookNewTipTextFilter(classLoader);
+        hookPrivacyPresenters(classLoader);
         hookPrivacyHint(classLoader);
         hookPrivacyEducationPopup(classLoader);
     }
@@ -233,6 +239,56 @@ final class PromptHooks {
             ModuleLog.i("已挂钩浮条文本兜底: com.remote.app.ui.view.c.d/e");
         } catch (Throwable error) {
             ModuleLog.e("挂钩浮条文本兜底失败", error);
+        }
+    }
+
+    /**
+     * 在隐私提示 Presenter 入口直接跳过提醒，作为文案过滤之外的第二道保险：
+     *   - 新界面 f9.J.e()（对应源码 p083f9.J）：会根据被控端隐私状态触发 f9.I 协程，
+     *     最终调用 f9.b 显示“被控端防窥模式未设置”；
+     *   - 旧界面 H9.U.e()（对应源码 H9.U）：同类旧界面入口。
+     * 这两个 Presenter 的 e() 只负责隐私提醒，不负责隐私设置页面本身；
+     * 开启“隐私防护提示”开关时跳过整个提醒触发，不显示提示，也不改变被控端状态。
+     */
+    private static void hookPrivacyPresenters(ClassLoader classLoader) {
+        String[] presenters = {"f9.J", "H9.U"};
+        for (final String className : presenters) {
+            Class<?> presenter = HookUtil.findClass(classLoader, className);
+            if (presenter == null) {
+                continue;
+            }
+            Method target = null;
+            for (Method method : presenter.getDeclaredMethods()) {
+                if ("e".equals(method.getName()) && method.getParameterTypes().length == 0) {
+                    target = method;
+                    break;
+                }
+            }
+            if (target == null) {
+                ModuleLog.w("未找到隐私提示 Presenter 入口: " + className + ".e()");
+                continue;
+            }
+            try {
+                XposedRuntime.hookMethod(target, new HookCallback() {
+                    @Override
+                    protected void beforeHookedMethod(HookParam param) {
+                        try {
+                            if (!HookUtil.feature(ModuleInfo.KEY_HIDE_PRIVACY)) {
+                                return;
+                            }
+                            param.setResult(null);
+                            if (sPrivacyPresenterLogged.add(className)) {
+                                ModuleLog.i("已跳过隐私提示触发: " + className + ".e()");
+                            }
+                        } catch (Throwable error) {
+                            ModuleLog.e("隐私提示 Presenter Hook 异常: " + className, error);
+                        }
+                    }
+                });
+                ModuleLog.i("已挂钩隐私提示触发入口: " + className + ".e()");
+            } catch (Throwable error) {
+                ModuleLog.e("挂钩隐私提示 Presenter 失败: " + className + ".e()", error);
+            }
         }
     }
 
