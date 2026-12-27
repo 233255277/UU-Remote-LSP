@@ -7,8 +7,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.WeakHashMap;
 
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
 
 /**
  * 屏蔽手机主控端上最烦人的几类提示，每类一个独立开关：
@@ -94,9 +92,9 @@ final class PromptHooks {
                     List<Method> methods = HookUtil.methodsReturning(impl, enumClass);
                     for (Method method : methods) {
                         try {
-                            XposedBridge.hookMethod(method, new XC_MethodHook() {
+                            XposedRuntime.hookMethod(method, new HookCallback() {
                                 @Override
-                                protected void afterHookedMethod(MethodHookParam param) {
+                                protected void afterHookedMethod(HookParam param) {
                                     try {
                                         if (!HookUtil.enabled()) {
                                             return;
@@ -150,9 +148,9 @@ final class PromptHooks {
             try {
                 for (String eventMethod : new String[]{
                         "onTriggerUpdateDialogEvent", "onTriggerUpdateToastEvent"}) {
-                    XposedBridge.hookAllMethods(presenter, eventMethod, new XC_MethodHook() {
+                    XposedRuntime.hookAllMethods(presenter, eventMethod, new HookCallback() {
                         @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
+                        protected void beforeHookedMethod(HookParam param) {
                             try {
                                 if (HookUtil.feature(ModuleInfo.KEY_HIDE_PEER_UPDATE)) {
                                     param.setResult(null);
@@ -187,9 +185,9 @@ final class PromptHooks {
             return;
         }
         try {
-            XposedBridge.hookAllMethods(tipClass, "d", new XC_MethodHook() {
+            XposedRuntime.hookAllMethods(tipClass, "d", new HookCallback() {
                 @Override
-                protected void afterHookedMethod(MethodHookParam param) {
+                protected void afterHookedMethod(HookParam param) {
                     try {
                         if (param.args == null || param.args.length < 2
                                 || !(param.args[0] instanceof String)) {
@@ -212,9 +210,9 @@ final class PromptHooks {
                     }
                 }
             });
-            XposedBridge.hookAllMethods(tipClass, "e", new XC_MethodHook() {
+            XposedRuntime.hookAllMethods(tipClass, "e", new HookCallback() {
                 @Override
-                protected void beforeHookedMethod(MethodHookParam param) {
+                protected void beforeHookedMethod(HookParam param) {
                     try {
                         String text;
                         synchronized (TIP_TEXT) {
@@ -285,9 +283,9 @@ final class PromptHooks {
         try {
             // 只对目标视图 id 生效；其它 View 的 setVisibility 完全不受影响。
             // 目标 App 的 R$id 被 R8 处理后不一定可反射，改为第一次触发时用目标 Resources 按资源名解析。
-            XposedBridge.hookAllMethods(View.class, "setVisibility", new XC_MethodHook() {
+            XposedRuntime.hookAllMethods(View.class, "setVisibility", new HookCallback() {
                 @Override
-                protected void beforeHookedMethod(MethodHookParam param) {
+                protected void beforeHookedMethod(HookParam param) {
                     try {
                         if (!HookUtil.feature(ModuleInfo.KEY_HIDE_PRIVACY)) {
                             return;
@@ -342,9 +340,9 @@ final class PromptHooks {
                     continue;
                 }
                 try {
-                    XposedBridge.hookMethod(method, new XC_MethodHook() {
+                    XposedRuntime.hookMethod(method, new HookCallback() {
                         @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
+                        protected void beforeHookedMethod(HookParam param) {
                             try {
                                 if (!HookUtil.feature(ModuleInfo.KEY_HIDE_PRIVACY)) {
                                     return;

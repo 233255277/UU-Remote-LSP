@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- 作用域固定为 UU远程（com.netease.uuremote），LSPosed 读取后只对目标应用生效 -->
-    <string-array name="xposed_scope">
-        <item>com.netease.uuremote</item>
-    </string-array>
-</resources>

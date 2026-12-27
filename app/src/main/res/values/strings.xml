@@ -3,15 +3,13 @@
     <!-- 应用名 / 模块名（LSPosed 模块列表、桌面图标、设置页标题都取这里） -->
     <string name="app_name">UU远程 LSP 增强</string>
     <!-- xposeddescription（模块简介） -->
-    <string name="app_desc">UU远程 LSPosed 增强模块：屏蔽提示、默认安全中转、全键盘等，本机自用。</string>
+    <string name="app_desc">UU远程 的 libxposed API 102 增强模块：全键盘、默认安全中转、提示与强制更新屏蔽等，本机自用。</string>
 
-    <string name="settings_placeholder">当前设置页为占位实现：仅提供模块总开关并展示已保存的配置，具体业务开关与 UI 由后续版本补充。</string>
     <string name="settings_master_switch">启用模块（总开关）</string>
     <string name="settings_master_summary">关闭后，所有 Hook 都应直接跳过并恢复 UU远程原生行为；默认开启。</string>
     <string name="settings_info_title">模块信息</string>
     <string name="settings_prefs_title">已保存的配置（SharedPreferences）</string>
     <string name="settings_install_hint">启用方式：在 LSPosed 中启用本模块并勾选「UU远程」，然后强行停止并重新打开 UU远程。</string>
-    <string name="settings_no_xsp_warning">未检测到 LSPosed 的 New XSharedPreferences（MODE_WORLD_READABLE 被拒绝）。当前配置会写入模块私有目录，UU远程 进程可能读不到。请先在 LSPosed 中启用本模块，再回来设置；如已启用，请重启 UU远程 和本 App。</string>
     <string name="action_refresh">刷新</string>
     <string name="label_scope">作用域</string>
     <string name="label_variant">构建变体</string>
@@ -37,5 +35,5 @@
     <string name="settings_feature_network_title">屏蔽「网络不良 / 换网」提示</string>
     <string name="settings_feature_network_desc">屏蔽卡顿诊断中的“网络延迟高，请尝试切换到更好的网络环境”等三类网络提示。</string>
     <string name="settings_usage_title">使用说明</string>
-    <string name="settings_usage_text">1. 在 LSPosed 中启用本模块，作用域勾选「UU远程」。\n2. 强行停止 UU远程 后重新打开（不需要重启手机）。\n3. 本页开关即时保存；修改后重新发起远控/重新进入「电脑键盘」页即可生效，屏蔽自身强制更新需重启 UU远程 进程。\n4. 多设备远控时，安全中转在每次新会话默认开启，仍可在 App 内关闭。</string>
+    <string name="settings_usage_text">1. 本模块使用 libxposed API 102，需要 LSPosed 2.2+，作用域固定为「UU远程」。\n2. 修改开关后强行停止 UU远程 再重新打开即可生效（不需要重启手机）；部分开关重新进入对应页面/新会话生效。\n3. 本页通过 LSPosed 远程配置服务保存；若顶部提示未连接，请确认模块已启用并重新打开本 App。\n4. 多设备远控时，安全中转在每次新会话默认开启，仍可在 App 内关闭。</string>
 </resources>

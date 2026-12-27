@@ -3,14 +3,14 @@ package com.dsh.uuremote.lsp;
 import android.util.Log;
 
 /**
- * 统一日志：legacy 入口把 Sink 接到 XposedBridge.log（LSPosed 日志里过滤 tag "UULsp"），
+ * 统一日志：libxposed 入口把 Sink 接到 XposedInterface.log（LSPosed 日志里过滤 tag "UULsp"），
  * 未接入时退回 logcat。业务 Hook 里直接用 ModuleLog.i/w/e 即可。
  */
 public final class ModuleLog {
 
     public static final String TAG = "UULsp";
 
-    /** 日志输出端；由 XposedEntry 在目标进程中 attach。 */
+    /** 日志输出端；由 XposedRuntime 在目标进程中 attach。 */
     public interface Sink {
         void log(int priority, String message, Throwable error);
     }

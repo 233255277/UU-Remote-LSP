@@ -1,27 +1,17 @@
 package com.dsh.uuremote.lsp;
 
-import de.robv.android.xposed.XposedBridge;
-import de.robv.android.xposed.callbacks.XC_LoadPackage;
-
 /**
- * 传统 Xposed API 82+ 的业务 Hook 安装入口。
+ * libxposed API 102 业务 Hook 安装入口。
  *
- * 所有 Hook 在 UU远程 进程启动早期安装，具体功能开关在每次回调里读取，
- * 所以用户改设置后新开/重连就能生效，不必重启手机；Hooks 自身不依赖当前开关状态。
- * 这样模块总开关关闭时只是不产生任何界面/行为变化，重新开启也无需重启。
+ * 所有 Hook 在 UU远程 进程启动早期安装，具体功能开关在每次回调里读取（RemotePreferences），
+ * 所以用户改设置后新开/重连/重启 UU远程 就能生效，不必重启手机；Hooks 自身不依赖当前开关状态。
  */
-final class LegacyHooks {
+final class HookInstaller {
 
-    private LegacyHooks() {
+    private HookInstaller() {
     }
 
-    static void install(XC_LoadPackage.LoadPackageParam lpParam) {
-        final ClassLoader classLoader = lpParam.classLoader;
-        ModuleLog.i("legacy 入口已加载: package=" + lpParam.packageName
-                + ", process=" + lpParam.processName
-                + ", classLoader=" + classLoader
-                + ", api=" + XposedBridge.getXposedVersion());
-
+    static void install(ClassLoader classLoader) {
         ModulePrefs.Snapshot prefs = TargetPrefs.load();
         ModuleLog.i("当前配置: master=" + prefs.isEnabled()
                 + ", keyboard=" + prefs.getBoolean(ModuleInfo.KEY_FULL_KEYBOARD, true)

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # 一键准备本地构建环境（幂等，不删除 Gradle 缓存）：
 #   1) 从参考工程复制 Gradle 8.13 wrapper（gradlew + gradle-wrapper.jar + properties）
-#   2) 从参考工程复制 Xposed API 82 jar（compileOnly）
+#   2) 下载 libxposed API 102（compileOnly）与 service/interface 102（打进 APK）的 classes.jar
+#        到 app/libs/（来源 Maven Central io.github.libxposed:{api,service,interface}:102.0.0）
 #   3) 用 keytool 按 keystore.properties 生成工程独立签名 keystore/uulsp.jks
 #   4) 下载安装 Android SDK：cmdline-tools + platforms;android-35 + build-tools;35.0.0 + platform-tools
 #        到 /root/workspace/android-sdk（可用 ANDROID_SDK_ROOT 覆盖）
@@ -39,7 +40,7 @@ echo "Android SDK: $SDK_ROOT"
 echo "GRADLE_USER_HOME=${GRADLE_USER_HOME:-$HOME/.gradle}（不会删除）"
 
 # ---------------------------------------------------------------- 1) wrapper
-step "1/5 Gradle wrapper + Xposed API jar"
+step "1/5 Gradle wrapper + libxposed API 102 / service / interface jars"
 WRAPPER_PROPS="gradle/wrapper/gradle-wrapper.properties"
 if [ ! -f gradle/wrapper/gradle-wrapper.jar ] || [ ! -f gradlew ] || [ ! -f "$WRAPPER_PROPS" ]; then
   [ -f "$REF_PROJECT/gradlew" ] || fail "找不到参考工程 wrapper: $REF_PROJECT（可用 REF_PROJECT=... 指定）"
@@ -66,24 +67,27 @@ if ! curl -fsIL --max-time 20 "$GRADLE_DIST_OFFICIAL" >/dev/null 2>&1; then
   fi
 fi
 
-XPOSED_JAR="app/libs/xposed-api-82.jar"
-if [ ! -f "$XPOSED_JAR" ]; then
-  mkdir -p app/libs
-  [ -f "$REF_PROJECT/app/libs/xposed-api-82.jar" ] || fail "找不到参考工程的 xposed-api-82.jar"
-  cp -f "$REF_PROJECT/app/libs/xposed-api-82.jar" "$XPOSED_JAR"
-  echo "已复制 $XPOSED_JAR"
-else
-  echo "$XPOSED_JAR 已存在，跳过"
-fi
-if have sha256sum; then
-  EXPECTED_XPOSED_SHA="f48c635f1c7469fdec0e00ad2ea0b7a6b2f5b55065784a35b7ca3a84615e8e25"
-  ACTUAL_XPOSED_SHA="$(sha256sum "$XPOSED_JAR" | cut -d' ' -f1)"
-  if [ "$ACTUAL_XPOSED_SHA" = "$EXPECTED_XPOSED_SHA" ]; then
-    echo "xposed-api-82.jar SHA-256 校验通过"
-  else
-    echo "警告: xposed-api-82.jar SHA-256 与官方 API 82 不一致: $ACTUAL_XPOSED_SHA（继续构建）" >&2
+LIBXPOSED_MAVEN="https://repo.maven.apache.org/maven2/io/github/libxposed"
+fetch_libxposed_jar() { # <artifact> <dest>
+  local artifact="$1" dest="$2" tmp
+  if [ -s "$dest" ]; then
+    echo "$dest 已存在，跳过"
+    return 0
   fi
-fi
+  mkdir -p "$(dirname "$dest")"
+  tmp="$(mktemp -d)"
+  echo "下载 $artifact 102.0.0 (Maven Central) ..."
+  if ! curl -fL --retry 3 --connect-timeout 20 -o "$tmp/$artifact.aar"       "$LIBXPOSED_MAVEN/$artifact/102.0.0/$artifact-102.0.0.aar"; then
+    rm -rf "$tmp"
+    fail "下载 libxposed $artifact 失败；请检查网络后重试"
+  fi
+  unzip -p "$tmp/$artifact.aar" classes.jar > "$dest" || { rm -rf "$tmp"; fail "解压 $artifact classes.jar 失败"; }
+  rm -rf "$tmp"
+  echo "已生成 $dest"
+}
+fetch_libxposed_jar api "app/libs/libxposed-api-102.jar"
+fetch_libxposed_jar service "app/libs/libxposed-service-102.jar"
+fetch_libxposed_jar interface "app/libs/libxposed-interface-102.jar"
 
 # ---------------------------------------------------------------- 2) keystore
 step "2/5 签名 keystore"
@@ -214,5 +218,5 @@ step "准备完成"
 echo "SDK:        $SDK_ROOT"
 echo "构建:       ./build.sh   （= ./gradlew --no-daemon :app:assembleRelease）"
 echo "校验:       bash scripts/verify-apk.sh"
-echo "产物:       app/build/outputs/apk/legacy/release/app-legacy-release.apk"
+echo "产物:       app/build/outputs/apk/release/app-release.apk"
 echo "注意: 首次构建需下载 Gradle 8.13 与 AGP 8.13.2 依赖，耗时取决于网络；缓存保留在 ${GRADLE_USER_HOME:-$HOME/.gradle}。"

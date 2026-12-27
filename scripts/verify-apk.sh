@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# 校验 legacy release APK：签名、包名/SDK/应用名、Xposed 元数据、assets/xposed_init、作用域、是否误打包 Xposed API。
+# 校验 libxposed API 102 modern release APK：
+#   签名 / 包名与 SDK / META-INF/xposed 元数据 / XposedProvider / 类打包边界 / 文件信息。
 # 工具探测顺序：ARM64 静态工具（/root/workspace/tools/arm64/build-tools）→ SDK build-tools → PATH，
-# 每个候选都用 `version`/`--version`/`-v`/`help` 探针确认真能执行（aarch64 主机上 SDK build-tools 的
+# 每个候选都用 version/--version/-v/help 探针确认真能执行（aarch64 主机上 SDK build-tools 的
 # aapt/aapt2 是 x86_64，直接执行会 exec format error / Syntax error，不能只看 -x 权限）。
-# 可用环境变量覆盖：APKSIGNER=... AAPT=... AAPT2=... bash scripts/verify-apk.sh
+# apkanalyzer 来自 cmdline-tools，用于检查 DEX 里“定义了哪些类”。
+# 可用环境变量覆盖：APKSIGNER=... AAPT=... APKANALYZER=... bash scripts/verify-apk.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -15,7 +17,6 @@ if [ -d "$SDK_ROOT/build-tools" ]; then
   BT="${BT%/}"
 fi
 
-# 能否真正执行：x86_64 二进制在 aarch64 上探针会失败；aapt/aapt2/apksigner 都支持 version（或 --version/-v/help）
 runnable() {
   local bin="$1"
   [ -n "$bin" ] && [ -x "$bin" ] || return 1
@@ -51,41 +52,39 @@ resolve_tool() { # <env-value> <name>
 
 APKSIGNER="$(resolve_tool "${APKSIGNER:-}" apksigner || true)"
 AAPT="$(resolve_tool "${AAPT:-}" aapt || true)"
-AAPT2="$(resolve_tool "${AAPT2:-}" aapt2 || true)"
+if [ -n "${APKANALYZER:-}" ] && [ -x "$APKANALYZER" ]; then
+  :
+elif [ -x "$SDK_ROOT/cmdline-tools/latest/bin/apkanalyzer" ]; then
+  APKANALYZER="$SDK_ROOT/cmdline-tools/latest/bin/apkanalyzer"
+else
+  APKANALYZER="$(command -v apkanalyzer 2>/dev/null || true)"
+fi
 
 if [ -z "$APKSIGNER" ]; then
-  echo "找不到可执行的 apksigner（SDK build-tools / PATH）" >&2
-  exit 1
+  echo "找不到可执行的 apksigner（SDK build-tools / PATH）" >&2; exit 1
 fi
 if [ -z "$AAPT" ]; then
   echo "找不到可执行的 aapt。aarch64 主机请先运行 bash scripts/bootstrap.sh 下载 arm64 工具，或手动指定：" >&2
-  echo "  AAPT=$ARM64_BUILD_TOOLS/aapt AAPT2=$ARM64_BUILD_TOOLS/aapt2 bash scripts/verify-apk.sh" >&2
+  echo "  AAPT=$ARM64_BUILD_TOOLS/aapt bash scripts/verify-apk.sh" >&2
   exit 1
 fi
 command -v unzip >/dev/null 2>&1 || { echo "找不到 unzip" >&2; exit 1; }
 
-APK="$(ls app/build/outputs/apk/legacy/release/*.apk 2>/dev/null | head -n 1 || true)"
-if [ -z "$APK" ]; then
-  APK="$(ls app/build/outputs/apk/release/*.apk 2>/dev/null | head -n 1 || true)"
-fi
-[ -n "$APK" ] || { echo "找不到 release APK，请先运行 ./build.sh" >&2; exit 1; }
+APK="$(ls app/build/outputs/apk/release/*.apk 2>/dev/null | head -n 1 || true)"
+[ -n "$APK" ] || { echo "找不到 modern release APK（app/build/outputs/apk/release/），请先运行 ./build.sh" >&2; exit 1; }
 
 PASS=0
 FAIL=0
 ok() { PASS=$((PASS + 1)); printf '  [PASS] %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf '  [FAIL] %s\n' "$1"; }
 contains() { # <label> <text> <needle>
-  if printf '%s\n' "$2" | grep -qF -- "$3"; then
-    ok "$1"
-  else
-    bad "$1（未找到: $3）"
-  fi
+  if grep -qF -- "$3" <<< "$2"; then ok "$1"; else bad "$1（未找到: $3）"; fi
 }
 
 echo "APK: $APK"
 echo "apksigner: $APKSIGNER"
 echo "aapt:      $AAPT"
-echo "aapt2:     ${AAPT2:-（不可用，作用域检查回退到 aapt dump resources）}"
+echo "apkanalyzer: ${APKANALYZER:-（不可用）}"
 echo
 
 # ---------------------------------------------------------------- 1) 签名
@@ -110,114 +109,83 @@ contains "targetSdk 35" "$BADGING" "targetSdkVersion:'35'"
 contains "应用名 UU远程 LSP 增强" "$BADGING" "application-label:'UU远程 LSP 增强'"
 contains "可启动 Activity com.dsh.uuremote.lsp.SettingsActivity" "$BADGING" "launchable-activity: name='com.dsh.uuremote.lsp.SettingsActivity'"
 
-# ---------------------------------------------------------------- 3) xposed_init
+# ---------------------------------------------------------------- 3) libxposed 模块元数据
 echo
-echo "[3/7] assets/xposed_init"
-INIT="$(unzip -p "$APK" assets/xposed_init 2>/dev/null | tr -d '\r\n' || true)"
-if [ "$INIT" = "com.dsh.uuremote.lsp.XposedEntry" ]; then
-  ok "assets/xposed_init -> com.dsh.uuremote.lsp.XposedEntry"
+echo "[3/7] META-INF/xposed（libxposed API 102 module metadata）"
+JAVA_INIT="$(unzip -p "$APK" META-INF/xposed/java_init.list 2>/dev/null | tr -d '\r\n' || true)"
+if [ "$JAVA_INIT" = "com.dsh.uuremote.lsp.ModuleMain" ]; then
+  ok "java_init.list -> com.dsh.uuremote.lsp.ModuleMain"
 else
-  bad "assets/xposed_init 内容异常: '$INIT'"
+  bad "java_init.list 内容异常: '$JAVA_INIT'"
 fi
+MODULE_PROP="$(unzip -p "$APK" META-INF/xposed/module.prop 2>/dev/null | tr -d '\r' || true)"
+printf '%s\n' "$MODULE_PROP" | sed 's/^/  /' || true
+if grep -qx 'minApiVersion=102' <<< "$MODULE_PROP"; then ok "module.prop minApiVersion=102"; else bad "module.prop 缺少 minApiVersion=102"; fi
+if grep -qx 'targetApiVersion=102' <<< "$MODULE_PROP"; then ok "module.prop targetApiVersion=102"; else bad "module.prop 缺少 targetApiVersion=102"; fi
+if grep -qx 'staticScope=true' <<< "$MODULE_PROP"; then ok "module.prop staticScope=true"; else bad "module.prop 缺少 staticScope=true"; fi
+SCOPE_LIST="$(unzip -p "$APK" META-INF/xposed/scope.list 2>/dev/null | tr -d '\r' || true)"
+contains "scope.list 含 com.netease.uuremote" "$SCOPE_LIST" "com.netease.uuremote"
 
-# ---------------------------------------------------------------- 4) manifest meta-data
+# ---------------------------------------------------------------- 4) manifest
 echo
-echo "[4/7] AndroidManifest meta-data（xposed*）"
+echo "[4/7] AndroidManifest（libxposed 服务 Provider / 无 legacy Xposed 元数据）"
 TREE="$("$AAPT" dump xmltree "$APK" AndroidManifest.xml 2>/dev/null)"
-for name in xposedmodule xposeddescription xposedminversion xposedscope xposedsharedprefs; do
-  contains "meta-data $name 存在" "$TREE" "\"$name\""
-done
-
-# aapt xmltree 会把 meta-data 的 android:value 显示成带类型的值，不能直接 grep 十进制/布尔字面量：
-#   字符串: "true" / "93"
-#   整数:   (type 0x10)0x5d        （0x5d = 93；0x10 = INT_DEC，0x11 = INT_HEX）
-#   布尔:   (type 0x12)0xffffffff  （true；false 为 (type 0x12)0x0）
-# 所以这里按 type + hex 解析：整数用 printf '%x' 得到十六进制再匹配，布尔匹配 0xffffffff/0x0。
-meta_block() { # <name>：取该 meta-data 的 name 行及其后 2 行（name / value|resource 各占一行）
-  printf '%s\n' "$TREE" | grep -A2 -F "\"$1\"" | head -n 3 || true
-}
-
-meta_int() { # <name> <expected>
-  local block hex
-  block="$(meta_block "$1")"
-  hex="$(printf '%x' "$2")"
-  if printf '%s\n' "$block" | grep -Eq "\(type 0x1[01]\)0x${hex}([^0-9a-fA-F]|$)|\"$2\""; then
-    ok "meta-data $1 = $2（接受 (type 0x10)0x${hex} / 字符串 \"$2\"）"
-  else
-    bad "meta-data $1 应为 $2（实际片段: $(printf '%s' "$block" | tr '\n' ' ')）"
-  fi
-}
-
-meta_bool() { # <name> <true|false>
-  local block
-  block="$(meta_block "$1")"
-  if [ "$2" = "true" ]; then
-    if printf '%s\n' "$block" | grep -Eq '\(type 0x12\)0xffffffff|"true"'; then
-      ok "meta-data $1 = true（接受 (type 0x12)0xffffffff / 字符串 \"true\"）"
-    else
-      bad "meta-data $1 应为 true（实际片段: $(printf '%s' "$block" | tr '\n' ' ')）"
-    fi
-  else
-    if printf '%s\n' "$block" | grep -Eq '\(type 0x12\)0x0([^0-9a-fA-F]|$)|"false"'; then
-      ok "meta-data $1 = false"
-    else
-      bad "meta-data $1 应为 false（实际片段: $(printf '%s' "$block" | tr '\n' ' ')）"
-    fi
-  fi
-}
-
-meta_int xposedminversion 93
-meta_bool xposedsharedprefs true
-meta_bool xposedmodule true
-
-# xposeddescription / xposedscope 是资源引用，确认 android:resource 存在即可（内容分别在 strings.xml / arrays.xml）
-if printf '%s\n' "$(meta_block xposeddescription)" | grep -q 'android:resource'; then
-  ok "xposeddescription 指向资源（@string/app_desc）"
+contains "XposedProvider 已声明" "$TREE" '"io.github.libxposed.service.XposedProvider"'
+contains "XposedService authority 正确" "$TREE" '"com.dsh.uuremote.lsp.XposedService"'
+if grep -qE '"xposed(module|description|minversion|scope|sharedprefs)"' <<< "$TREE"; then
+  bad "manifest 仍包含 legacy xposed* meta-data"
 else
-  bad "xposeddescription 不是资源引用"
+  ok "manifest 不含 legacy xposed* meta-data"
 fi
-if printf '%s\n' "$(meta_block xposedscope)" | grep -q 'android:resource'; then
-  ok "xposedscope 指向资源（@array/xposed_scope）"
+if grep -q 'com.dsh.uuremote.lsp.prefs' <<< "$TREE"; then
+  bad "manifest 仍包含旧的只读配置 Provider authority"
 else
-  bad "xposedscope 不是资源引用"
+  ok "旧的 PrefsProvider authority 已移除"
 fi
+printf '%s\n' "$TREE" | grep -A6 '"io.github.libxposed.service.XposedProvider"' | grep -E 'android:name|android:authorities|android:exported' | sed 's/^/  /' || true
 
-# 打印关键项供人工核对（含 aapt 的原始类型化值）
-printf '%s\n' "$TREE" | grep -A2 -E '"xposed(module|description|minversion|scope|sharedprefs)"' \
-  | grep -E 'android:name|android:value|android:resource' | head -n 24 || true
-echo "  说明: (type 0x10)0x5d = 93；(type 0x12)0xffffffff = true；@0x7f... 是资源引用"
-
-# ---------------------------------------------------------------- 5) scope
+# ---------------------------------------------------------------- 5) 打包边界/类
 echo
-echo "[5/7] 作用域 xposed_scope 数组"
-RES=""
-if [ -n "$AAPT2" ] && [ -x "$AAPT2" ]; then
-  RES="$("$AAPT2" dump resources "$APK" 2>/dev/null || true)"
-fi
-if [ -z "$RES" ]; then
-  RES="$("$AAPT" dump resources "$APK" 2>/dev/null || true)"
-fi
-if printf '%s\n' "$RES" | grep -qF "com.netease.uuremote"; then
-  ok "编译后的 xposed_scope 资源含 com.netease.uuremote"
-else
-  bad "资源 dump 里没找到 com.netease.uuremote（请人工核对 arrays.xml）"
-fi
-
-# ---------------------------------------------------------------- 6) 打包内容
-echo
-echo "[6/7] 打包内容（Xposed API 不应进包 / Provider / xposed_init）"
+echo "[5/7] DEX 类定义（apkanalyzer）：libxposed API 不应进包、service 必须进包、无 legacy Xposed 类"
 ENTRIES="$(unzip -Z1 "$APK" 2>/dev/null || true)"
-if printf '%s\n' "$ENTRIES" | grep -qE 'de/robv/android/xposed|io/github/libxposed'; then
-  bad "APK 内打进了 Xposed API 类（必须 compileOnly）"
+if grep -qx 'assets/xposed_init' <<< "$ENTRIES"; then
+  bad "APK 仍包含 legacy assets/xposed_init"
 else
-  ok "未打包 Xposed API 类（compileOnly 生效）"
+  ok "未包含 legacy assets/xposed_init"
 fi
-contains "只读配置 Provider authority 存在" "$TREE" "com.dsh.uuremote.lsp.prefs"
-if printf '%s\n' "$ENTRIES" | grep -q '^assets/xposed_init$'; then
-  ok "APK 内存在 assets/xposed_init"
+if [ -z "$APKANALYZER" ]; then
+  bad "找不到 apkanalyzer，无法检查 DEX 类定义（请安装 cmdline-tools 或设置 APKANALYZER）"
 else
-  bad "APK 内没有 assets/xposed_init"
+  CLASSES="$("$APKANALYZER" dex packages "$APK" 2>/dev/null || true)"
+  if [ -z "$CLASSES" ]; then
+    bad "apkanalyzer 无法读取 DEX 类清单"
+  else
+    if grep -qE '^C d .*io\.github\.libxposed\.api\.' <<< "$CLASSES"; then
+      bad "APK 定义了 libxposed API 类（必须 compileOnly，由框架提供）"
+    else
+      ok "APK 未定义 libxposed API 类（compileOnly/框架提供；仅引用）"
+    fi
+    if grep -qE '^C d .*de\.robv\.android\.xposed\.' <<< "$CLASSES"; then
+      bad "APK 定义了 legacy Xposed 类，迁移不完整"
+    else
+      ok "APK 未定义 legacy Xposed 类"
+    fi
+    for cls in io.github.libxposed.service.XposedService io.github.libxposed.service.XposedProvider io.github.libxposed.service.IXposedService io.github.libxposed.service.RemotePreferences com.dsh.uuremote.lsp.ModuleMain; do
+      if grep -qE "^C d .*[[:space:]]${cls//./\\.}$" <<< "$CLASSES"; then
+        ok "已定义 $cls"
+      else
+        bad "缺少类定义 $cls"
+      fi
+    done
+  fi
 fi
+
+# ---------------------------------------------------------------- 6) APK 内容
+echo
+echo "[6/7] APK 内容（META-INF/xposed、API provider、无旧配置文件）"
+for f in META-INF/xposed/java_init.list META-INF/xposed/module.prop META-INF/xposed/scope.list; do
+  if grep -qxF "$f" <<< "$ENTRIES"; then ok "包含 $f"; else bad "缺少 $f"; fi
+done
 
 # ---------------------------------------------------------------- 7) 文件信息
 echo

@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- 模块自身就是一个普通安装的 App：有设置页、能写自己的 SharedPreferences。
-         xposedmodule / xposeddescription / xposedminversion / xposedscope 等由 legacy flavor 的
-         AndroidManifest.xml 合并进来；modern flavor 用 META-INF/xposed/ 下的 module.prop。 -->
+    <!-- 模块自身是普通安装的 App；模块入口/作用域由 META-INF/xposed/ 下的 libxposed 元数据声明。
+         配置不再使用 LSPosed legacy 的 New XSharedPreferences，而是通过 libxposed 远程配置服务
+         （XposedProvider + XposedService.getRemotePreferences）读写。 -->
     <application
         android:allowBackup="false"
         android:description="@string/app_desc"
@@ -14,7 +14,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.UULsp">
 
-        <!-- 设置页（占位）：可从桌面/模块列表启动；具体 UI 由 lead 后续实现 -->
+        <!-- 设置页：可从桌面/模块列表启动 -->
         <activity
             android:name=".SettingsActivity"
             android:exported="true"
@@ -25,14 +25,12 @@
             </intent-filter>
         </activity>
 
-        <!-- 只读配置桥：把模块 App 的 SharedPreferences 暴露给运行在 UU远程 进程里的 Hook。
-             非敏感配置（开关等）；target 进程通过 ModulePrefs.load() 使用，也是读取失败时的兜底之一。 -->
+        <!-- libxposed 远程配置服务入口：框架通过它向本模块 App 下发 IXposedService binder，
+             之后 XposedServiceHelper 回调把服务交给设置页，用于读写远程 SharedPreferences。 -->
         <provider
-            android:name=".PrefsProvider"
-            android:authorities="com.dsh.uuremote.lsp.prefs"
-            android:exported="true"
-            android:grantUriPermissions="false"
-            android:label="@string/app_name" />
+            android:name="io.github.libxposed.service.XposedProvider"
+            android:authorities="${applicationId}.XposedService"
+            android:exported="true" />
     </application>
 
 </manifest>

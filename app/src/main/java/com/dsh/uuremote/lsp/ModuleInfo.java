@@ -9,11 +9,8 @@ public final class ModuleInfo {
     /** 固定作用域：UU远程。 */
     public static final String TARGET_PACKAGE = "com.netease.uuremote";
 
-    /** 模块 App 的 SharedPreferences 文件名（Hook 进程用同名读取）。 */
+    /** libxposed RemotePreferences group 名（模块 App 与 Hook 进程使用同一个组）。 */
     public static final String PREFS_NAME = "uu_lsp_prefs";
-
-    /** 只读配置 ContentProvider 的 authority（兜底读取用）。 */
-    public static final String PREFS_AUTHORITY = "com.dsh.uuremote.lsp.prefs";
 
     /**
      * 配置 key：模块总开关（boolean，默认 true）。

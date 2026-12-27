@@ -8,10 +8,8 @@ import android.view.ViewGroup;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
-import java.util.List;
+import java.lang.ref.WeakReference;
 
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
 
 /**
  * 把“电脑键盘”页（ScreenCombinedFragment，原本是紧凑键盘 + 组合键）替换成图二风格的全键盘。
@@ -28,6 +26,9 @@ final class KeyboardHooks {
 
     private static final String COMBINED_FRAGMENT =
             "com.remote.app.ui.fragment.screen.ScreenCombinedFragment";
+
+    /** 最近创建的全键盘视图；y(mode) 切页清理直接用它，避免依赖 FragmentManager 内部结构。 */
+    private static volatile WeakReference<FullKeyboardView> sLastKeyboardView;
 
     private KeyboardHooks() {
     }
@@ -49,9 +50,9 @@ final class KeyboardHooks {
             }
 
             // 先装 onViewCreated 的跳过逻辑，保证 onCreateView 返回自定义视图后不会走到原来的 Compose 强转。
-            XposedBridge.hookMethod(onViewCreated, new XC_MethodHook() {
+            XposedRuntime.hookMethod(onViewCreated, new HookCallback() {
                 @Override
-                protected void beforeHookedMethod(MethodHookParam param) {
+                protected void beforeHookedMethod(HookParam param) {
                     try {
                         if (param.args != null && param.args.length > 0
                                 && param.args[0] instanceof FullKeyboardView) {
@@ -63,9 +64,9 @@ final class KeyboardHooks {
                 }
             });
 
-            XposedBridge.hookMethod(onCreateView, new XC_MethodHook() {
+            XposedRuntime.hookMethod(onCreateView, new HookCallback() {
                 @Override
-                protected void afterHookedMethod(MethodHookParam param) {
+                protected void afterHookedMethod(HookParam param) {
                     try {
                         if (!HookUtil.feature(ModuleInfo.KEY_FULL_KEYBOARD)) {
                             return;
@@ -85,6 +86,7 @@ final class KeyboardHooks {
                                 context,
                                 new TargetKeySender(param.thisObject, classLoader),
                                 false);
+                        sLastKeyboardView = new WeakReference<>(view);
                         param.setResult(view);
                         ModuleLog.i("电脑键盘已切换为全键盘视图");
                     } catch (Throwable error) {
@@ -94,6 +96,7 @@ final class KeyboardHooks {
             });
             ModuleLog.i("已挂钩电脑键盘页: " + COMBINED_FRAGMENT);
             installModeSwitchCleanup(classLoader);
+            installPauseCleanup(classLoader);
         } catch (Throwable error) {
             ModuleLog.e("挂钩电脑键盘页失败", error);
         }
@@ -123,15 +126,16 @@ final class KeyboardHooks {
             ModuleLog.w("未找到 ScreenKeyboardFragment.y(mode)，跳过切页释放 Hook");
             return;
         }
-        XposedBridge.hookMethod(modeSwitch, new XC_MethodHook() {
+        XposedRuntime.hookMethod(modeSwitch, new HookCallback() {
             @Override
-            protected void afterHookedMethod(MethodHookParam param) {
+            protected void afterHookedMethod(HookParam param) {
                 try {
                     if (param.args == null || param.args.length == 0) {
                         return;
                     }
                     Object mode = param.args[0];
                     String modeClass = mode == null ? "" : mode.getClass().getName();
+                    ModuleLog.i("键盘模式切换 -> " + modeClass);
                     // 4.52 实际类名 lb.b；4.53 可能为 nb.b。进入电脑键盘模式时不清理。
                     if ("lb.b".equals(modeClass) || "nb.b".equals(modeClass)) {
                         return;
@@ -139,7 +143,13 @@ final class KeyboardHooks {
                     if (!HookUtil.feature(ModuleInfo.KEY_FULL_KEYBOARD)) {
                         return;
                     }
-                    cleanupCombinedKeyboard(param.thisObject);
+                    WeakReference<FullKeyboardView> reference = sLastKeyboardView;
+                    FullKeyboardView keyboard = reference == null ? null : reference.get();
+                    if (keyboard != null) {
+                        keyboard.releaseAllKeys();
+                        keyboard.setComboMode(false);
+                        ModuleLog.i("离开电脑键盘页（y 模式切换），已释放全键盘按键并关闭组合键模式");
+                    }
                 } catch (Throwable error) {
                     ModuleLog.e("切页释放全键盘按键异常", error);
                 }
@@ -148,42 +158,50 @@ final class KeyboardHooks {
         ModuleLog.i("已挂钩键盘模式切换: y(mode)（切走时释放锁存）");
     }
 
-    private static void cleanupCombinedKeyboard(Object host) {
-        try {
-            Method getChildFragmentManager = host.getClass().getMethod("getChildFragmentManager");
-            getChildFragmentManager.setAccessible(true);
-            Object fragmentManager = getChildFragmentManager.invoke(host);
-            if (fragmentManager == null) {
-                return;
-            }
-            Object rawFragments;
-            try {
-                Method getFragments = fragmentManager.getClass().getMethod("getFragments");
-                getFragments.setAccessible(true);
-                rawFragments = getFragments.invoke(fragmentManager);
-            } catch (NoSuchMethodException missing) {
-                return;
-            }
-            if (!(rawFragments instanceof List)) {
-                return;
-            }
-            for (Object child : (List<?>) rawFragments) {
-                if (child == null || !COMBINED_FRAGMENT.equals(child.getClass().getName())) {
-                    continue;
-                }
-                Method getView = child.getClass().getMethod("getView");
-                getView.setAccessible(true);
-                Object view = getView.invoke(child);
-                if (view instanceof FullKeyboardView) {
-                    FullKeyboardView keyboard = (FullKeyboardView) view;
-                    keyboard.releaseAllKeys();
-                    keyboard.setComboMode(false);
-                    ModuleLog.i("离开电脑键盘页，已释放全键盘按键并关闭组合键模式");
-                }
-            }
-        } catch (Throwable error) {
-            ModuleLog.e("清理全键盘状态失败", error);
+    /**
+     * 备用清理路径：电脑键盘所在 Fragment 被 pause 时（切到相邻页、收起键盘等）释放所有按键并关闭
+     * 组合键模式。用于兜底 y(mode) 未按预期触发或找不到子 Fragment 的情况。
+     */
+    private static void installPauseCleanup(ClassLoader classLoader) {
+        Class<?> base = HookUtil.findClass(classLoader, "com.remote.provider.BaseFragment");
+        if (base == null) {
+            ModuleLog.w("未找到 BaseFragment，跳过电脑键盘 onPause 清理");
+            return;
         }
+        Method onPause;
+        try {
+            onPause = base.getMethod("onPause");
+            onPause.setAccessible(true);
+        } catch (Throwable error) {
+            ModuleLog.w("未找到 BaseFragment.onPause: " + error);
+            return;
+        }
+        XposedRuntime.hookMethod(onPause, new HookCallback() {
+            @Override
+            protected void afterHookedMethod(HookParam param) {
+                try {
+                    if (!HookUtil.feature(ModuleInfo.KEY_FULL_KEYBOARD)) {
+                        return;
+                    }
+                    Object fragment = param.thisObject;
+                    if (fragment == null || !COMBINED_FRAGMENT.equals(fragment.getClass().getName())) {
+                        return;
+                    }
+                    Method getView = fragment.getClass().getMethod("getView");
+                    getView.setAccessible(true);
+                    Object view = getView.invoke(fragment);
+                    if (view instanceof FullKeyboardView) {
+                        FullKeyboardView keyboard = (FullKeyboardView) view;
+                        keyboard.releaseAllKeys();
+                        keyboard.setComboMode(false);
+                        ModuleLog.i("离开电脑键盘页（onPause），已释放全键盘按键并关闭组合键模式");
+                    }
+                } catch (Throwable error) {
+                    ModuleLog.e("onPause 清理全键盘状态失败", error);
+                }
+            }
+        });
+        ModuleLog.i("已挂钩电脑键盘 onPause 清理");
     }
 
     private static Method findMethod(Class<?> type, String name, Class<?>... parameterTypes) {

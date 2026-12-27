@@ -1,11 +1,5 @@
 package com.dsh.uuremote.lsp;
 
-import android.content.Context;
-import android.content.SharedPreferences;
-import android.net.Uri;
-import android.os.Bundle;
-
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -15,78 +9,15 @@ import java.util.Set;
 import java.util.TreeMap;
 
 /**
- * 模块配置读取/写入的公共入口（主源集，模块 App 与 Hook 进程共用常量与快照类型）。
+ * 配置快照（模块 App 的设置页与 Hook 进程共用常量/类型；本类不引用 Xposed 或 Android 服务类）。
  *
- * 本类不引用任何 Xposed 类，模块 App 进程加载它不会触发 NoClassDefFoundError；
- * 目标进程里读 New XSharedPreferences 的逻辑在 legacy 源集的 {@code TargetPrefs} 里。
- *
- * 配置存放：SharedPreferences 文件 {@link ModuleInfo#PREFS_NAME}。
- *  - 模块 App 写：{@link #ui(Context)}，必须用 MODE_WORLD_READABLE（LSPosed New XSharedPreferences
- *    会接管 checkMode 与 prefs 目录），否则 UU远程 进程里的 XSharedPreferences 读不到。
- *  - Hook 读：TargetPrefs（XSharedPreferences）优先，读不到时回退到 {@link #loadViaProvider(Context)}
- *    的只读 ContentProvider，以兼容 New XSharedPreferences 被限制/后续版本移除的情况。
+ * 配置读写通道：
+ *  - 模块 App：RemotePrefsClient -> XposedService.getRemotePreferences("uu_lsp_prefs")；
+ *  - Hook 进程：TargetPrefs -> XposedInterface.getRemotePreferences("uu_lsp_prefs")。
  */
 public final class ModulePrefs {
 
     private ModulePrefs() {
-    }
-
-    /** 设置页用的 SharedPreferences；New XSharedPreferences 未启用时退回私有模式（写入仍可用，但 Hook 可能读不到）。 */
-    public static SharedPreferences ui(Context context) {
-        try {
-            //noinspection deprecation
-            return context.getSharedPreferences(ModuleInfo.PREFS_NAME, Context.MODE_WORLD_READABLE);
-        } catch (SecurityException e) {
-            return context.getSharedPreferences(ModuleInfo.PREFS_NAME, Context.MODE_PRIVATE);
-        }
-    }
-
-    /** 当前进程是否被 LSPosed 的 New XSharedPreferences 接管（MODE_WORLD_READABLE 是否被允许）。 */
-    public static boolean supportsWorldReadablePrefs(Context context) {
-        try {
-            //noinspection deprecation
-            context.getSharedPreferences(ModuleInfo.PREFS_NAME, Context.MODE_WORLD_READABLE);
-            return true;
-        } catch (SecurityException e) {
-            return false;
-        }
-    }
-
-    /**
-     * 经模块 App 的只读 ContentProvider 读取配置（模块 App 不在前台/未启动也可用）。
-     * 仅作 XSharedPreferences 的兜底；失败返回空快照（调用方用默认值）。
-     */
-    public static Snapshot loadViaProvider(Context context) {
-        if (context == null) {
-            return Snapshot.EMPTY;
-        }
-        try {
-            Bundle result = context.getContentResolver().call(
-                    Uri.parse("content://" + ModuleInfo.PREFS_AUTHORITY),
-                    PrefsProvider.METHOD_GET_ALL, null, null);
-            if (result == null) {
-                return Snapshot.EMPTY;
-            }
-            Map<String, Object> values = new HashMap<>();
-            for (String key : result.keySet()) {
-                Object value = result.get(key);
-                if (value == null || key == null) {
-                    continue;
-                }
-                if (value instanceof ArrayList) {
-                    Set<String> set = new HashSet<>();
-                    for (Object item : (ArrayList<?>) value) {
-                        set.add(String.valueOf(item));
-                    }
-                    values.put(key, set);
-                } else {
-                    values.put(key, value);
-                }
-            }
-            return Snapshot.of(values);
-        } catch (Throwable ignored) {
-            return Snapshot.EMPTY;
-        }
     }
 
     /** 配置只读快照：一次读出，之后调用方随意 getXxx(key, default)。 */

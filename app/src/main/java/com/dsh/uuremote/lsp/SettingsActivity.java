@@ -1,7 +1,6 @@
 package com.dsh.uuremote.lsp;
 
 import android.app.Activity;
-import android.content.SharedPreferences;
 import android.graphics.Typeface;
 import android.os.Bundle;
 import android.view.View;
@@ -12,26 +11,49 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 模块设置页：一个总开关 + 六个互相独立的功能开关，全部默认开启。
- * 纯平台控件（不依赖 AndroidX/AppCompat），修改即时写入 MODE_WORLD_READABLE 的 SharedPreferences。
- * Android 15（targetSdk 35）强制 edge-to-edge，这里按真实 insets 补 padding。
+ * 模块设置页：一个总开关 + 七个互相独立的功能开关，全部默认开启。
+ *
+ * 配置通过 libxposed API 102 的 RemotePreferences 保存：
+ *  - 模块 App 侧：RemotePrefsClient -> XposedService.getRemotePreferences("uu_lsp_prefs")；
+ *  - Hook 侧：XposedInterface.getRemotePreferences("uu_lsp_prefs")。
+ * 服务未连接时开关禁用并提示，避免写入本地后 Hook 读不到。
+ * 纯平台控件（不依赖 AndroidX/AppCompat）；Android 15（targetSdk 35）强制 edge-to-edge，这里按真实 insets 补 padding。
  */
 public final class SettingsActivity extends Activity {
 
     private final List<Switch> mFeatureSwitches = new ArrayList<>();
+    private final List<String> mFeatureKeys = new ArrayList<>();
     private Switch mMaster;
-    private SharedPreferences mPrefs;
+    private TextView mStatus;
+    private LinearLayout mStatusCard;
+    private boolean mUpdating;
+
+    private final Runnable mServiceListener = new Runnable() {
+        @Override
+        public void run() {
+            refreshFromRemote();
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        mPrefs = ModulePrefs.ui(this);
+        RemotePrefsClient.register(getApplicationContext());
         buildUi();
+        RemotePrefsClient.addListener(mServiceListener);
+        refreshFromRemote();
+    }
+
+    @Override
+    protected void onDestroy() {
+        RemotePrefsClient.removeListener(mServiceListener);
+        super.onDestroy();
     }
 
     private void buildUi() {
@@ -66,11 +88,20 @@ public final class SettingsActivity extends Activity {
         content.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("v" + BuildConfig.VERSION_NAME + " · LSPosed · 作用域 " + ModuleInfo.TARGET_PACKAGE);
+        subtitle.setText("v" + BuildConfig.VERSION_NAME + " · libxposed API 102 · 作用域 " + ModuleInfo.TARGET_PACKAGE);
         subtitle.setTextSize(12.5f);
         subtitle.setTextColor(getColor(R.color.text_secondary));
         subtitle.setPadding(0, dp(5), 0, 0);
         content.addView(subtitle);
+
+        // ---- 远程配置服务连接状态 ----
+        mStatusCard = addCard(content, dp(12));
+        mStatus = new TextView(this);
+        mStatus.setTextSize(12.5f);
+        mStatus.setTextColor(getColor(R.color.warn));
+        mStatus.setLineSpacing(dp(2), 1f);
+        mStatusCard.addView(mStatus);
+        mStatusCard.setVisibility(View.GONE);
 
         // ---- 总开关 ----
         LinearLayout masterCard = addCard(content, dp(18));
@@ -99,7 +130,6 @@ public final class SettingsActivity extends Activity {
         masterText.addView(masterDesc);
 
         mMaster = newSwitch(R.string.settings_master_title);
-        mMaster.setChecked(mPrefs.getBoolean(ModuleInfo.KEY_ENABLED, true));
         masterRow.addView(mMaster);
         masterCard.addView(masterRow);
 
@@ -128,15 +158,20 @@ public final class SettingsActivity extends Activity {
                 R.string.settings_feature_network_title,
                 R.string.settings_feature_network_desc, true);
 
-        // 总开关变化时把功能开关可用性同步过去（不改变它们的保存值）
+        // 总开关变化时保存，并同步功能开关可用性（不改变功能自己的保存值）
         mMaster.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                mPrefs.edit().putBoolean(ModuleInfo.KEY_ENABLED, isChecked).commit();
+                if (mUpdating) {
+                    return;
+                }
+                if (!RemotePrefsClient.putBoolean(ModuleInfo.KEY_ENABLED, isChecked)) {
+                    showSaveError();
+                    refreshFromRemote();
+                }
                 syncFeatureEnabled();
             }
         });
-        syncFeatureEnabled();
 
         // ---- 使用说明 ----
         LinearLayout usageCard = addCard(content, dp(12));
@@ -149,23 +184,53 @@ public final class SettingsActivity extends Activity {
         usage.setPadding(0, dp(10), 0, 0);
         usageCard.addView(usage);
 
-        if (!ModulePrefs.supportsWorldReadablePrefs(this)) {
-            LinearLayout warnCard = addCard(content, dp(12));
-            TextView warn = new TextView(this);
-            warn.setText(R.string.settings_no_xsp_warning);
-            warn.setTextSize(12.5f);
-            warn.setTextColor(getColor(R.color.warn));
-            warn.setLineSpacing(dp(2), 1f);
-            warnCard.addView(warn);
-        }
-
         scroll.addView(content, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         setContentView(scroll);
     }
 
+    /** 从远程配置刷新所有开关；未连接时保持默认值并禁用。 */
+    private void refreshFromRemote() {
+        boolean connected = RemotePrefsClient.isConnected();
+        mUpdating = true;
+        try {
+            mMaster.setChecked(connected
+                    ? RemotePrefsClient.getBoolean(ModuleInfo.KEY_ENABLED, true) : true);
+            for (int i = 0; i < mFeatureSwitches.size(); i++) {
+                boolean value = connected
+                        ? RemotePrefsClient.getBoolean(mFeatureKeys.get(i), true) : true;
+                mFeatureSwitches.get(i).setChecked(value);
+            }
+        } finally {
+            mUpdating = false;
+        }
+        updateStatus(connected);
+        syncFeatureEnabled();
+    }
+
+    private void updateStatus(boolean connected) {
+        String message = RemotePrefsClient.statusMessage();
+        if (connected || message == null) {
+            mStatusCard.setVisibility(View.GONE);
+        } else {
+            mStatus.setText(message);
+            mStatusCard.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void showSaveError() {
+        String error = RemotePrefsClient.statusMessage();
+        if (error == null) {
+            error = "写入远程配置失败，请确认 LSPosed 服务仍在运行";
+        }
+        Toast.makeText(this, error, Toast.LENGTH_LONG).show();
+    }
+
     private void syncFeatureEnabled() {
-        boolean enabled = mMaster != null && mMaster.isChecked();
+        boolean connected = RemotePrefsClient.isConnected();
+        mMaster.setEnabled(connected);
+        mMaster.setAlpha(connected ? 1f : 0.45f);
+        boolean enabled = connected && mMaster.isChecked();
         for (Switch sw : mFeatureSwitches) {
             sw.setEnabled(enabled);
             sw.setAlpha(enabled ? 1f : 0.45f);
@@ -200,15 +265,21 @@ public final class SettingsActivity extends Activity {
         textBlock.addView(desc);
 
         Switch sw = newSwitch(titleRes);
-        sw.setChecked(mPrefs.getBoolean(key, true));
         sw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                mPrefs.edit().putBoolean(key, isChecked).commit();
+                if (mUpdating) {
+                    return;
+                }
+                if (!RemotePrefsClient.putBoolean(key, isChecked)) {
+                    showSaveError();
+                    refreshFromRemote();
+                }
             }
         });
         row.addView(sw);
         mFeatureSwitches.add(sw);
+        mFeatureKeys.add(key);
         card.addView(row);
 
         if (!last) {

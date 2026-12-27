@@ -3,8 +3,6 @@ package com.dsh.uuremote.lsp;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
 
 /**
  * 只屏蔽 UU远程 自身的“强制更新”，普通更新提示保持原样。
@@ -55,9 +53,9 @@ final class SelfUpdateHooks {
             }
             try {
                 method.setAccessible(true);
-                XposedBridge.hookMethod(method, new XC_MethodHook() {
+                XposedRuntime.hookMethod(method, new HookCallback() {
                     @Override
-                    protected void beforeHookedMethod(MethodHookParam param) {
+                    protected void beforeHookedMethod(HookParam param) {
                         try {
                             if (!HookUtil.feature(ModuleInfo.KEY_HIDE_SELF_FORCE_UPDATE)) {
                                 return;
@@ -114,9 +112,9 @@ final class SelfUpdateHooks {
             }
             try {
                 method.setAccessible(true);
-                XposedBridge.hookMethod(method, new XC_MethodHook() {
+                XposedRuntime.hookMethod(method, new HookCallback() {
                     @Override
-                    protected void beforeHookedMethod(MethodHookParam param) {
+                    protected void beforeHookedMethod(HookParam param) {
                         try {
                             if (!HookUtil.feature(ModuleInfo.KEY_HIDE_SELF_FORCE_UPDATE)) {
                                 return;

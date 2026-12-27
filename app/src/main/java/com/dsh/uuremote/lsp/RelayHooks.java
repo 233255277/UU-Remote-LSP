@@ -7,8 +7,6 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.WeakHashMap;
 
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
 
 /**
  * “使用安全中转连接”默认开启。
@@ -63,9 +61,9 @@ final class RelayHooks {
             try {
                 // 新 Compose 界面：App 自己会在 peer 回调里重放 W(true)。把初始状态置 true 即可等价默认开启，
                 // 用户之后手动关掉会写回 false，不影响本会话；新会话重新构造时再次默认 true。
-                XposedBridge.hookAllConstructors(presenter, new XC_MethodHook() {
+                XposedRuntime.hookAllConstructors(presenter, new HookCallback() {
                     @Override
-                    protected void afterHookedMethod(MethodHookParam param) {
+                    protected void afterHookedMethod(HookParam param) {
                         try {
                             if (!HookUtil.feature(ModuleInfo.KEY_SAFE_RELAY)) {
                                 return;
@@ -103,9 +101,9 @@ final class RelayHooks {
             }
 
             // 记录任何非模块触发的 J0(true/false)：用户手动开关或 App 自己的重放。
-            XposedBridge.hookMethod(setter, new XC_MethodHook() {
+            XposedRuntime.hookMethod(setter, new HookCallback() {
                 @Override
-                protected void beforeHookedMethod(MethodHookParam param) {
+                protected void beforeHookedMethod(HookParam param) {
                     try {
                         if (AUTO.get() != null) {
                             return;
@@ -118,9 +116,9 @@ final class RelayHooks {
             });
 
             // peer 状态变化：连接成功时按需补一次 J0(true)。
-            XposedBridge.hookMethod(peerState, new XC_MethodHook() {
+            XposedRuntime.hookMethod(peerState, new HookCallback() {
                 @Override
-                protected void afterHookedMethod(MethodHookParam param) {
+                protected void afterHookedMethod(HookParam param) {
                     try {
                         if (param.args == null || param.args.length == 0) {
                             return;

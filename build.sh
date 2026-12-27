@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 构建 legacy release APK（= ./gradlew --no-daemon :app:assembleRelease）
+# 构建 modern（libxposed API 102）release APK（= ./gradlew --no-daemon :app:assembleRelease）
 # 透传额外参数：./build.sh -PmodVersionCode=2 -PmodVersionName=1.0.1
 set -euo pipefail
 cd "$(dirname "$0")"
