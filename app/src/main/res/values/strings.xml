@@ -16,14 +16,21 @@
     <string name="label_prefs">配置存储</string>
     <string name="label_storage">配置读取</string>
 
+    <string name="mouse_title">电脑远控 · 鼠标模式（实验性）</string>
+    <string name="mouse_follow">跟随 UU 远程（默认）</string>
+    <string name="mouse_local">本地鼠标 · 安卓端绘制，跟手优先</string>
+    <string name="mouse_remote">远程鼠标 · 被控端绘制，兼容优先</string>
+    <string name="mouse_smart">智能鼠标 · 按场景自动切换</string>
+    <string name="mouse_note">适配 UU 远程 4.53.1 普通桌面会话。修改后请彻底退出并重新打开 UU 远程。使用触屏时，请在 UU 中选择「鼠标指针」。远程模式的指针会受网络延迟影响。</string>
+
     <!-- 正式设置页 -->
     <string name="settings_features_title">功能开关</string>
     <string name="settings_master_title">启用模块（总开关）</string>
     <string name="settings_master_desc">关闭后所有功能立即失效，UU远程 恢复原生行为；重新开启后重新发起远控即可。</string>
     <string name="settings_feature_keyboard_title">全键盘电脑键盘</string>
-    <string name="settings_feature_keyboard_desc">将远控「电脑键盘」页换成全键盘：Esc / F1-F12、符号、导航键、方向键和数字小键盘，保留组合键模式。</string>
+    <string name="settings_feature_keyboard_desc">支持组合键和长按连发。普通键按住 0.4 秒后连续输入；游戏中需要持续按住时，可在键盘顶部关闭「长按连发」。</string>
     <string name="settings_feature_relay_title">默认启用安全中转连接</string>
-    <string name="settings_feature_relay_desc">每次新建远控会话自动打开「使用安全中转连接」；仍可在 UU远程 的更多设置里手动关闭。</string>
+    <string name="settings_feature_relay_desc">仅在确认不是局域网直连后自动开启。局域网直连或线路未知时不操作，仍可手动切换。</string>
     <string name="settings_feature_peer_update_title">屏蔽「更新被控端 UU远程」提示</string>
     <string name="settings_feature_peer_update_desc">屏蔽“需要更新被控端以使用该功能”气泡、更新倒计时及“被控端版本过低”弹窗。</string>
     <string name="settings_feature_self_update_title">屏蔽「UU远程 自身强制更新」</string>
@@ -35,5 +42,5 @@
     <string name="settings_feature_network_title">屏蔽「网络不良 / 换网」提示</string>
     <string name="settings_feature_network_desc">屏蔽卡顿诊断中的“网络延迟高，请尝试切换到更好的网络环境”等三类网络提示。</string>
     <string name="settings_usage_title">使用说明</string>
-    <string name="settings_usage_text">1. 本模块使用 libxposed API 102，需要 LSPosed 2.2+，作用域固定为「UU远程」。\n2. 修改开关后强行停止 UU远程 再重新打开即可生效（不需要重启手机）；部分开关重新进入对应页面/新会话生效。\n3. 本页通过 LSPosed 远程配置服务保存；若顶部提示未连接，请确认模块已启用并重新打开本 App。\n4. 多设备远控时，安全中转在每次新会话默认开启，仍可在 App 内关闭。</string>
+    <string name="settings_usage_text">1. 本模块使用 libxposed API 102，需要 LSPosed 2.2+，作用域固定为「UU远程」。\n2. 修改开关后强行停止 UU远程 再重新打开即可生效（不需要重启手机）；部分开关重新进入对应页面/新会话生效。\n3. 本页通过 LSPosed 远程配置服务保存；若顶部提示未连接，请确认模块已启用并重新打开本 App。\n4. 多设备远控时逐个判断线路，局域网直连不自动开启安全中转。</string>
 </resources>

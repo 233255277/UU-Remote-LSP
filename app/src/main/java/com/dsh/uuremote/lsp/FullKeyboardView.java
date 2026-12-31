@@ -6,6 +6,8 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
 import android.util.AttributeSet;
 import android.util.Log;
@@ -16,6 +18,7 @@ import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.widget.CheckBox;
@@ -28,7 +31,7 @@ import java.util.List;
 /**
  * UU远程“电脑键盘”页使用的全键盘视图（纯 Android 原生 View，无 AndroidX/Compose 依赖）。
  *
- * <p>布局：顶部独立一行“组合键模式”开关 + 锁存状态；下方 6 行主键盘
+ * <p>布局：顶部独立一行“组合键模式”“长按连发”开关 + 锁存状态；下方 6 行主键盘
  * （Esc/F1-F12、数字行、QWERTY、符号、Tab/Caps/Shift、Ctrl/Win/Alt/Space 等）；
  * 右侧约 26% 宽的侧栏顶行为“控制键/数字键”切换，下面分别是导航簇与数字小键盘
  * （均从主键盘第 2 行开始对齐，与 UU 4.52 自带的
@@ -90,7 +93,12 @@ public class FullKeyboardView extends ViewGroup {
     private static final float KEY_GAP_UNIT_DP = 6f;
 
     // ---- 头部子 View / 绘制 ----
+    private static final int REPEAT_DELAY_MS = 400;
+    private static final int REPEAT_INTERVAL_MS = 60;
+    private final Handler repeatHandler = new Handler(Looper.getMainLooper());
+    private final int touchSlop;
     private final CheckBox comboCheck;
+    private final CheckBox repeatCheck;
     private final TextView latchedStatus;
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -153,32 +161,24 @@ public class FullKeyboardView extends ViewGroup {
         // 系统 sans-serif-medium；不存在时回退默认字体
         textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
 
-        comboCheck = new CheckBox(context);
-        comboCheck.setText(LABEL_COMBO_MODE);
-        comboCheck.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        comboCheck.setTextColor(COLOR_KEY_TEXT);
-        comboCheck.setIncludeFontPadding(false);
-        comboCheck.setSingleLine(true);
-        comboCheck.setEllipsize(TextUtils.TruncateAt.END);
-        comboCheck.setGravity(Gravity.CENTER_VERTICAL);
-        // Material 主题的 CheckBox 默认 minHeight=48dp；这里压到 30dp 以节省键盘高度，
-        // 但保留 30dp 是为了让 24dp 左右的按钮图标不被上下裁掉（设成 0 会只剩文字高度）。
-        final int checkMinHeight = dpInt(30f);
-        comboCheck.setMinHeight(checkMinHeight);
-        comboCheck.setMinimumHeight(checkMinHeight);
-        comboCheck.setPadding(0, 0, 0, 0);
-        comboCheck.setButtonTintList(new ColorStateList(
-                new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
-                new int[]{COLOR_KEY_LATCHED, COLOR_CHECKBOX_UNCHECKED}));
+        touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+        comboCheck = headerCheck(context, LABEL_COMBO_MODE);
         comboCheck.setChecked(comboMode);
         comboCheck.setOnCheckedChangeListener((buttonView, isChecked) -> {
             // 程序同步勾选状态时不回灌 setComboMode，避免递归
-            if (syncingCheckBox || comboMode == isChecked) {
+            if (syncingCheckBox || this.comboMode == isChecked) {
                 return;
             }
             setComboMode(isChecked);
         });
         addView(comboCheck);
+
+        repeatCheck = headerCheck(context, "长按连发");
+        repeatCheck.setChecked(true);
+        repeatCheck.setOnCheckedChangeListener((button, enabled) -> {
+            if (!enabled) stopRepeats();
+        });
+        addView(repeatCheck);
 
         latchedStatus = new TextView(context);
         latchedStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
@@ -193,8 +193,30 @@ public class FullKeyboardView extends ViewGroup {
         refreshStatus();
     }
 
-    /** 设置/替换按键回调。建议在 View 创建时设置一次；不要在按键按住期间替换。 */
+    private CheckBox headerCheck(Context context, String label) {
+        CheckBox check = new CheckBox(context);
+        check.setText(label);
+        check.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        check.setTextColor(COLOR_KEY_TEXT);
+        check.setIncludeFontPadding(false);
+        check.setSingleLine(true);
+        check.setEllipsize(TextUtils.TruncateAt.END);
+        check.setGravity(Gravity.CENTER_VERTICAL);
+        // Material 主题的 CheckBox 默认 minHeight=48dp；这里压到 30dp 以节省键盘高度，
+        // 但保留 30dp 是为了让 24dp 左右的按钮图标不被上下裁掉（设成 0 会只剩文字高度）。
+        final int checkMinHeight = dpInt(30f);
+        check.setMinHeight(checkMinHeight);
+        check.setMinimumHeight(checkMinHeight);
+        check.setPadding(0, 0, 0, 0);
+        check.setButtonTintList(new ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                new int[]{COLOR_KEY_LATCHED, COLOR_CHECKBOX_UNCHECKED}));
+        return check;
+    }
+
+    /** 改用新的发送器前，先通过旧发送器释放已按下的键。 */
     public void setOnKeyEventListener(KeyEventListener listener) {
+        if (keyEventListener != listener) releaseAllKeys();
         this.keyEventListener = listener;
     }
 
@@ -516,7 +538,10 @@ public class FullKeyboardView extends ViewGroup {
                 MeasureSpec.makeMeasureSpec(availW, MeasureSpec.AT_MOST),
                 MeasureSpec.makeMeasureSpec(headerH, MeasureSpec.EXACTLY));
         final int checkW = comboCheck.getMeasuredWidth();
-        final int statusW = Math.max(0, availW - checkW - dpInt(8f));
+        repeatCheck.measure(
+                MeasureSpec.makeMeasureSpec(Math.max(0, availW - checkW - dpInt(8f)), MeasureSpec.AT_MOST),
+                MeasureSpec.makeMeasureSpec(headerH, MeasureSpec.EXACTLY));
+        final int statusW = Math.max(0, availW - checkW - repeatCheck.getMeasuredWidth() - dpInt(16f));
         latchedStatus.measure(
                 MeasureSpec.makeMeasureSpec(statusW, MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(headerH, MeasureSpec.EXACTLY));
@@ -538,10 +563,13 @@ public class FullKeyboardView extends ViewGroup {
         final int headerH = Math.max(0, Math.min(measuredHeaderHeight, availH));
         final int headerGap = Math.min(dpInt(HEADER_GAP_DP), Math.max(0, availH - headerH));
 
-        // 头部：左侧 CheckBox“组合键模式”，右侧锁存状态文本
+        // 头部：组合键、长按连发、锁存状态。
         final int checkRight = Math.min(right, left + comboCheck.getMeasuredWidth());
         comboCheck.layout(left, top, checkRight, top + headerH);
-        final int statusLeft = Math.min(right, checkRight + dpInt(8f));
+        final int repeatLeft = Math.min(right, checkRight + dpInt(8f));
+        final int repeatRight = Math.min(right, repeatLeft + repeatCheck.getMeasuredWidth());
+        repeatCheck.layout(repeatLeft, top, repeatRight, top + headerH);
+        final int statusLeft = Math.min(right, repeatRight + dpInt(8f));
         latchedStatus.layout(statusLeft, top, right, top + headerH);
 
         final float gridLeft = left;
@@ -823,6 +851,7 @@ public class FullKeyboardView extends ViewGroup {
         boolean handled = false;
         switch (action) {
             case MotionEvent.ACTION_DOWN: {
+                if (pointers.size() != 0) cancelAllActive();
                 handled = handlePointerDown(event, event.getActionIndex());
                 if (handled) {
                     requestParentDisallowIntercept(true);
@@ -894,7 +923,12 @@ public class FullKeyboardView extends ViewGroup {
                 continue;
             }
             final Key k = st.key;
-            if (!k.rect.contains(event.getX(i), event.getY(i))) {
+            // 小键位允许轻微抖动；滑入另一按键仍立即释放，不能串键。
+            float x = event.getX(i), y = event.getY(i);
+            if (k.rect.contains(x, y)) continue;
+            tempRect.set(k.rect);
+            tempRect.inset(-touchSlop, -touchSlop);
+            if (!tempRect.contains(x, y) || keyAt(x, y) != null || tabAt(x, y) >= 0) {
                 // 手指滑出按键：按抬起处理 —— 普通键发 up（组合键模式下随后清锁存）；
                 // 组合键模式下已锁存的修饰键保留锁存，只恢复按压视觉。
                 releaseHeldKey(st);
@@ -915,6 +949,7 @@ public class FullKeyboardView extends ViewGroup {
      * 按下按键（返回是否真的产生了状态/事件；重复按住同一按住键时返回 false）。
      */
     private boolean pressKey(Key k, int pointerId) {
+        if (isShortcutModifier(k)) stopRepeats();
         if (comboMode && k.modifier) {
             // 组合键模式下的 Ctrl/Shift/Alt/Win：按下即切换锁存并立刻发 down/up
             final PointerState st = new PointerState(k, false, true);
@@ -943,8 +978,68 @@ public class FullKeyboardView extends ViewGroup {
         k.pressed = true;
         pointers.put(pointerId, st);
         enqueue(k.code, true);
+        if (repeatCheck.isChecked() && repeatable(k) && !hasShortcutModifier()) {
+            st.repeat = () -> repeat(st);
+            repeatHandler.postDelayed(st.repeat, REPEAT_DELAY_MS);
+        }
         invalidate();
         return true;
+    }
+
+    private static boolean repeatable(Key k) {
+        if (k.modifier) return false;
+        switch (k.code) {
+            case KeyEvent.KEYCODE_CAPS_LOCK:
+            case KeyEvent.KEYCODE_SCROLL_LOCK:
+            case KeyEvent.KEYCODE_NUM_LOCK:
+            case KeyEvent.KEYCODE_INSERT:
+            case KeyEvent.KEYCODE_SYSRQ:
+            case KeyEvent.KEYCODE_BREAK:
+            case KeyEvent.KEYCODE_MENU:
+            case KeyEvent.KEYCODE_ESCAPE:
+                return false;
+            default:
+                return k.code < KeyEvent.KEYCODE_F1 || k.code > KeyEvent.KEYCODE_F12;
+        }
+    }
+
+    private static boolean isShortcutModifier(Key key) {
+        return key.modifier && key.code != KeyEvent.KEYCODE_SHIFT_LEFT
+                && key.code != KeyEvent.KEYCODE_SHIFT_RIGHT;
+    }
+
+    private boolean hasShortcutModifier() {
+        for (Key key : mainKeys) {
+            if ((key.pressed || key.latched) && isShortcutModifier(key)) return true;
+        }
+        return false;
+    }
+
+    private void repeat(PointerState state) {
+        if (state.repeat == null || !state.downSent || state.key == null) return;
+        if (!isEnabled() || getVisibility() != VISIBLE || (isAttachedToWindow() && !isShown())) {
+            releaseAllKeys();
+            return;
+        }
+        // UU 对 kbd_press / kbd_release 成对计数。每次先抬再按，保留最后一次按下，
+        // 不能走 releaseHeldKey，否则会清除锁存的 Shift 和多指状态。
+        int code = state.key.code;
+        enqueue(code, false);
+        enqueue(code, true);
+        flushEvents();
+        // 派发回调可能同步切页、松键或关闭连发。主线程繁忙时不补发积压事件。
+        if (state.repeat != null) repeatHandler.postDelayed(state.repeat, REPEAT_INTERVAL_MS);
+    }
+
+    private void stopRepeat(PointerState state) {
+        if (state.repeat != null) {
+            repeatHandler.removeCallbacks(state.repeat);
+            state.repeat = null;
+        }
+    }
+
+    private void stopRepeats() {
+        for (int i = 0; i < pointers.size(); i++) stopRepeat(pointers.valueAt(i));
     }
 
     /**
@@ -959,6 +1054,7 @@ public class FullKeyboardView extends ViewGroup {
         if (k == null) {
             return;
         }
+        stopRepeat(st);
         st.key = null;
 
         if (st.latchToggle) {
@@ -988,6 +1084,7 @@ public class FullKeyboardView extends ViewGroup {
      * 顺序：先按住键 up（含普通模式修饰键），再锁存修饰键 up。
      */
     private void cancelAllActive() {
+        stopRepeats();
         for (int i = 0; i < pointers.size(); i++) {
             final PointerState st = pointers.valueAt(i);
             final Key k = st.key;
@@ -1255,6 +1352,7 @@ public class FullKeyboardView extends ViewGroup {
         boolean downSent;
         /** 组合键模式下本次按下切换了修饰键锁存。 */
         boolean latchToggle;
+        Runnable repeat;
 
         PointerState(Key key, boolean downSent, boolean latchToggle) {
             this.key = key;

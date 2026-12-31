@@ -36,6 +36,7 @@ final class HookInstaller {
                 RelayHooks.install(classLoader);
             }
         });
+        safeRun("桌面鼠标模式", () -> MouseHooks.install(classLoader, prefs));
         safeRun("提示屏蔽", new Runnable() {
             @Override
             public void run() {

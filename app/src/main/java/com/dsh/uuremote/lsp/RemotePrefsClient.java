@@ -134,14 +134,35 @@ final class RemotePrefsClient {
         }
     }
 
+    static String mouseMode() {
+        SharedPreferences prefs = remote();
+        try {
+            return prefs == null ? "follow" : prefs.getString(ModuleInfo.KEY_MOUSE, "follow");
+        } catch (RuntimeException error) {
+            ModuleLog.e("读取鼠标模式失败", error);
+            return "follow";
+        }
+    }
+
+    static boolean putMouseMode(String value) {
+        return commit(ModuleInfo.KEY_MOUSE, value);
+    }
+
     /** 写入远程配置；commit 同步等待框架处理，返回是否成功。 */
     static boolean putBoolean(String key, boolean value) {
+        return commit(key, value);
+    }
+
+    private static boolean commit(String key, Object value) {
         SharedPreferences prefs = remote();
         if (prefs == null) {
             return false;
         }
         try {
-            boolean ok = prefs.edit().putBoolean(key, value).commit();
+            SharedPreferences.Editor editor = prefs.edit();
+            if (value instanceof Boolean) editor.putBoolean(key, (Boolean) value);
+            else editor.putString(key, (String) value);
+            boolean ok = editor.commit();
             if (ok) {
                 sLastError = null;
             } else {

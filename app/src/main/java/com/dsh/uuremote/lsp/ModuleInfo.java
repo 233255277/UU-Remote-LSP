@@ -18,10 +18,13 @@ public final class ModuleInfo {
      */
     public static final String KEY_ENABLED = "enabled";
 
+    /** 鼠标策略独立于 UU 自己的触屏输入方式。 */
+    public static final String KEY_MOUSE = "desktop_mouse";
+
     // ---- 业务开关（全部默认 true：用户安装后即可获得所选功能，每个都能独立关掉） ----
     /** 电脑键盘显示为全键盘（图二布局），关闭后恢复原生紧凑键盘。 */
     public static final String KEY_FULL_KEYBOARD = "full_keyboard";
-    /** 每个新远控会话默认开启“使用安全中转连接”。 */
+    /** 仅非局域网远控会话默认开启“使用安全中转连接”。 */
     public static final String KEY_SAFE_RELAY = "safe_relay";
     /** 屏蔽“更新被控端 UU远程”相关提示/弹窗。 */
     public static final String KEY_HIDE_PEER_UPDATE = "hide_peer_update";

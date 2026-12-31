@@ -8,6 +8,8 @@ import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.widget.CompoundButton;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -30,6 +32,7 @@ public final class SettingsActivity extends Activity {
     private final List<Switch> mFeatureSwitches = new ArrayList<>();
     private final List<String> mFeatureKeys = new ArrayList<>();
     private Switch mMaster;
+    private RadioGroup mMouse;
     private TextView mStatus;
     private LinearLayout mStatusCard;
     private boolean mUpdating;
@@ -133,6 +136,30 @@ public final class SettingsActivity extends Activity {
         masterRow.addView(mMaster);
         masterCard.addView(masterRow);
 
+        LinearLayout mouseCard = addCard(content, dp(12));
+        addCardTitle(mouseCard, getString(R.string.mouse_title));
+        mMouse = new RadioGroup(this);
+        mMouse.setOrientation(LinearLayout.VERTICAL);
+        mouseCard.addView(mMouse);
+        addMouseChoice("follow", R.string.mouse_follow);
+        addMouseChoice("local", R.string.mouse_local);
+        addMouseChoice("remote", R.string.mouse_remote);
+        addMouseChoice("smart", R.string.mouse_smart);
+        mMouse.setOnCheckedChangeListener((group, id) -> {
+            if (mUpdating || id == View.NO_ID) return;
+            if (!RemotePrefsClient.putMouseMode((String) group.findViewById(id).getTag())) {
+                showSaveError();
+                refreshFromRemote();
+            }
+        });
+        TextView note = new TextView(this);
+        note.setText(R.string.mouse_note);
+        note.setTextSize(12.5f);
+        note.setTextColor(getColor(R.color.text_secondary));
+        note.setLineSpacing(dp(2), 1f);
+        note.setPadding(0, dp(5), 0, 0);
+        mouseCard.addView(note);
+
         // ---- 七个功能开关 ----
         LinearLayout featureCard = addCard(content, dp(12));
         addCardTitle(featureCard, getString(R.string.settings_features_title));
@@ -189,6 +216,17 @@ public final class SettingsActivity extends Activity {
         setContentView(scroll);
     }
 
+    private void addMouseChoice(String value, int label) {
+        RadioButton choice = new RadioButton(this);
+        choice.setId(View.generateViewId());
+        choice.setTag(value);
+        choice.setText(label);
+        choice.setTextColor(getColor(R.color.text_primary));
+        choice.setTextSize(14f);
+        choice.setMinHeight(dp(46));
+        mMouse.addView(choice);
+    }
+
     /** 从远程配置刷新所有开关；未连接时保持默认值并禁用。 */
     private void refreshFromRemote() {
         boolean connected = RemotePrefsClient.isConnected();
@@ -196,6 +234,8 @@ public final class SettingsActivity extends Activity {
         try {
             mMaster.setChecked(connected
                     ? RemotePrefsClient.getBoolean(ModuleInfo.KEY_ENABLED, true) : true);
+            View selected = mMouse.findViewWithTag(connected ? RemotePrefsClient.mouseMode() : "follow");
+            mMouse.check((selected == null ? mMouse.getChildAt(0) : selected).getId());
             for (int i = 0; i < mFeatureSwitches.size(); i++) {
                 boolean value = connected
                         ? RemotePrefsClient.getBoolean(mFeatureKeys.get(i), true) : true;
@@ -231,6 +271,10 @@ public final class SettingsActivity extends Activity {
         mMaster.setEnabled(connected);
         mMaster.setAlpha(connected ? 1f : 0.45f);
         boolean enabled = connected && mMaster.isChecked();
+        mMouse.setAlpha(enabled ? 1f : 0.45f);
+        for (int i = 0; i < mMouse.getChildCount(); i++) {
+            mMouse.getChildAt(i).setEnabled(enabled);
+        }
         for (Switch sw : mFeatureSwitches) {
             sw.setEnabled(enabled);
             sw.setAlpha(enabled ? 1f : 0.45f);

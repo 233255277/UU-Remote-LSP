@@ -3,234 +3,168 @@ package com.dsh.uuremote.lsp;
 import android.os.Handler;
 import android.os.Looper;
 
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.WeakHashMap;
 
-
-/**
- * “使用安全中转连接”默认开启。
- *
- * 4.52.0 时序（安全中转状态默认 false，每会话重置）：
- *   - 旧界面：X9.Z.S0(PeerConnectionState) 写入 peer 状态；随后 p280t9.C2572t 观察到
- *     kPeerConnected，若 X9.Z.f15516l2 为 true 才调用 X9.Z.J0(true)。
- *   - 新 Compose 界面：g9.b0 的 W(boolean) 同样由 peer 回调按状态重放。
- *
- * 这里不提前调用 J0（房间 handle 可能还没好），而是在 peer 连接成功后主动调一次
- * J0(true)/W(true)，并用 touched 标记避免覆盖用户在本会话里手动关掉的选择。
- * 每个 presenter 实例只自动开启一次；状态由 App 自己持久在内存中供重连重放。
- */
+/** 等 UU 自己识别出当前会话的线路，再决定是否默认启用安全中转。 */
 final class RelayHooks {
-
-    /** 旧界面 presenter 候选（4.52 / 4.53）。 */
-    private static final String[] LEGACY_PRESENTERS = {"X9.Z", "Z9.Z"};
-
-    /** 新 Compose 界面 presenter 候选：类名 + relay 状态字段。 */
-    private static final String[][] MODERN_PRESENTERS = {
-            {"g9.b0", "B1"},
-            {"h9.Y", "B1"},
+    private static final String STATS = "com.remote.streamer.StatsInfo";
+    private static final String PEER = "com.remote.streamer.controller.PeerConnectionState";
+    private static final String[][] PRESENTERS = {
+            {"X9.Z", "J0"}, {"Z9.Z", "J0"}, {"g9.b0", "W"}, {"h9.Y", "W"}
     };
 
-    private static final ThreadLocal<Boolean> AUTO = new ThreadLocal<>();
-    private static final WeakHashMap<Object, SessionState> SESSIONS = new WeakHashMap<>();
+    // 所有映射及会话状态均在 ROOMS 锁下访问。值不能强引用对应的弱键。
+    private static final WeakHashMap<Object, Room> ROOMS = new WeakHashMap<>();
+    private static final WeakHashMap<Object, Session> SESSIONS = new WeakHashMap<>();
 
-    private RelayHooks() {
-    }
+    private RelayHooks() {}
 
-    static void install(ClassLoader classLoader) {
-        int legacy = 0;
-        for (String className : LEGACY_PRESENTERS) {
-            Class<?> presenter = HookUtil.findClass(classLoader, className);
-            if (presenter == null) {
-                continue;
-            }
-            if (installLegacy(classLoader, presenter)) {
-                legacy++;
-            }
-        }
-        if (legacy == 0) {
-            ModuleLog.w("未找到旧界面安全中转 presenter（X9.Z/Z9.Z），默认中转可能不生效");
-        }
-
-        int modern = 0;
-        for (String[] entry : MODERN_PRESENTERS) {
-            Class<?> presenter = HookUtil.findClass(classLoader, entry[0]);
-            if (presenter == null) {
-                continue;
-            }
+    static void install(ClassLoader loader) {
+        Set<Class<?>> installed = new HashSet<>();
+        for (String[] entry : PRESENTERS) {
+            Class<?> type = HookUtil.findClass(loader, entry[0]);
+            if (type == null) continue;
             try {
-                // 新 Compose 界面：App 自己会在 peer 回调里重放 W(true)。把初始状态置 true 即可等价默认开启，
-                // 用户之后手动关掉会写回 false，不影响本会话；新会话重新构造时再次默认 true。
-                XposedRuntime.hookAllConstructors(presenter, new HookCallback() {
-                    @Override
-                    protected void afterHookedMethod(HookParam param) {
-                        try {
-                            if (!HookUtil.feature(ModuleInfo.KEY_SAFE_RELAY)) {
-                                return;
-                            }
-                            Object state = HookUtil.getFieldValue(param.thisObject, entry[1]);
-                            if (HookUtil.setStateBooleanTrue(state)) {
-                                ModuleLog.i("安全中转默认开启（新界面）: " + entry[0]);
-                            } else {
-                                ModuleLog.w("安全中转默认开启失败（新界面）: " + entry[0]);
-                            }
-                        } catch (Throwable error) {
-                            ModuleLog.e("新界面安全中转 Hook 异常", error);
-                        }
-                    }
-                });
-                modern++;
-                ModuleLog.i("已挂钩新界面安全中转 presenter: " + entry[0]);
+                Method setter = type.getDeclaredMethod(entry[1], boolean.class);
+                if (setter.getReturnType() != boolean.class || Modifier.isStatic(setter.getModifiers())) continue;
+                setter.setAccessible(true);
+                Method getter = findRoomGetter(type);
+                Class<?> controller = getter.getReturnType();
+                if (!installed.contains(controller)) {
+                    installStats(controller, loader);
+                    installed.add(controller);
+                }
+                bindPresenter(getter, setter);
+                ModuleLog.i("已挂钩按线路自动中转: " + type.getName() + "#" + getter.getName());
             } catch (Throwable error) {
-                ModuleLog.e("挂钩新界面安全中转失败: " + entry[0], error);
+                ModuleLog.e("无法确认线路，不自动中转: " + type.getName(), error);
             }
-        }
-        if (modern == 0) {
-            ModuleLog.w("未找到新界面安全中转 presenter（可能未启用新 Compose 远控界面）");
         }
     }
 
-    private static boolean installLegacy(ClassLoader classLoader, Class<?> presenter) {
+    // 4.53.1: Z9.Z.S() / h9.Y.B() 均返回同一类控制器 wc.n，各窗口对应不同实例。
+    private static Method findRoomGetter(Class<?> type) throws NoSuchMethodException {
+        for (Method method : type.getDeclaredMethods()) {
+            if (method.getParameterCount() != 0 || Modifier.isStatic(method.getModifiers())) continue;
+            Class<?> result = method.getReturnType();
+            if (result.isPrimitive() || result.isInterface()) continue;
+            for (Method callback : result.getDeclaredMethods()) {
+                if (callback.getName().equals("onQosStats") && callback.getParameterCount() == 1
+                        && callback.getParameterTypes()[0].getName().equals(STATS)) {
+                    return method;
+                }
+            }
+        }
+        throw new NoSuchMethodException(type.getName() + ": 未找到线路统计控制器");
+    }
+
+    private static void bindPresenter(Method getter, Method setter) {
+        XposedRuntime.hookMethod(setter, new HookCallback() {
+            @Override protected void beforeHookedMethod(HookParam param) {
+                // 手动操作、原生重放和模块自身的调用均结束本次默认设置。
+                synchronized (ROOMS) {
+                    SESSIONS.computeIfAbsent(param.thisObject, key -> new Session()).finished = true;
+                }
+            }
+        });
+        XposedRuntime.hookMethod(getter, new HookCallback() {
+            @Override protected void afterHookedMethod(HookParam param) {
+                Object controller = param.getResult();
+                if (controller == null) return;
+                synchronized (ROOMS) {
+                    Room room = ROOMS.computeIfAbsent(controller, key -> new Room());
+                    if (room.presenter.get() == param.thisObject) return;
+                    room.presenter = new WeakReference<>(param.thisObject);
+                    room.setter = setter;
+                    room.session = SESSIONS.computeIfAbsent(param.thisObject, key -> new Session());
+                    room.pending = false;
+                }
+            }
+        });
+    }
+
+    private static void installStats(Class<?> controller, ClassLoader loader) throws Exception {
+        Class<?> stats = Class.forName(STATS, false, loader);
+        Method isLan = stats.getMethod("isLanConnection");
+        Method candidate = stats.getMethod("getCandidateType");
+        Method qos = controller.getDeclaredMethod("onQosStats", stats);
+        Method connection = controller.getDeclaredMethod("onConnectionState",
+                Class.forName(PEER, false, loader),
+                Class.forName("com.remote.streamer.controller.PeerUnavailableReason", false, loader));
+        Handler main = new Handler(Looper.getMainLooper());
+        XposedRuntime.hookMethod(connection, new HookCallback() {
+            @Override protected void beforeHookedMethod(HookParam param) {
+                synchronized (ROOMS) {
+                    Room room = ROOMS.computeIfAbsent(param.thisObject, key -> new Room());
+                    room.connected = "kPeerConnected".equals(HookUtil.enumName(param.args[0]));
+                    if (!room.connected) room.pending = false;
+                }
+            }
+        });
+        XposedRuntime.hookMethod(qos, new HookCallback() {
+            @Override protected void afterHookedMethod(HookParam param) {
+                Object info = param.args[0];
+                synchronized (ROOMS) {
+                    Room room = ROOMS.get(param.thisObject);
+                    if (room == null || !room.connected || room.session == null || room.session.finished) return;
+                    try {
+                        if (info == null || !Boolean.FALSE.equals(isLan.invoke(info))
+                                || !knownCandidate((String) candidate.invoke(info))) {
+                            room.pending = false;
+                            return;
+                        }
+                    } catch (ReflectiveOperationException | RuntimeException error) {
+                        room.pending = false;
+                        room.session.finished = true;
+                        ModuleLog.e("无法读取线路，本次不自动中转", error);
+                        return;
+                    }
+                    if (room.pending || !HookUtil.feature(ModuleInfo.KEY_SAFE_RELAY)) return;
+                    room.pending = main.post(() -> enable(room));
+                }
+            }
+        });
+    }
+
+    private static boolean knownCandidate(String candidate) {
+        if (candidate == null) return false;
+        String value = candidate.trim();
+        return !value.isEmpty() && !"unknown".equalsIgnoreCase(value) && !"NaN".equalsIgnoreCase(value);
+    }
+
+    private static void enable(Room room) {
+        Object presenter;
+        Method setter;
+        synchronized (ROOMS) {
+            // 主线程排队期间可能已切到局域网、断开、换会话或被用户手动切换。
+            if (!room.pending) return;
+            room.pending = false;
+            presenter = room.presenter.get();
+            if (presenter == null || room.session.finished || !HookUtil.feature(ModuleInfo.KEY_SAFE_RELAY)) return;
+            room.session.finished = true;
+            setter = room.setter;
+        }
         try {
-            final Method setter = findRelaySetter(presenter);
-            final Method peerState = findPeerStateMethod(presenter);
-            if (setter == null || peerState == null) {
-                ModuleLog.w("旧界面 presenter 结构不匹配，跳过: " + presenter.getName()
-                        + " setter=" + setter + " peerState=" + peerState);
-                return false;
-            }
-
-            // 记录任何非模块触发的 J0(true/false)：用户手动开关或 App 自己的重放。
-            XposedRuntime.hookMethod(setter, new HookCallback() {
-                @Override
-                protected void beforeHookedMethod(HookParam param) {
-                    try {
-                        if (AUTO.get() != null) {
-                            return;
-                        }
-                        session(param.thisObject).touched = true;
-                    } catch (Throwable error) {
-                        ModuleLog.e("安全中转 touched Hook 异常", error);
-                    }
-                }
-            });
-
-            // peer 状态变化：连接成功时按需补一次 J0(true)。
-            XposedRuntime.hookMethod(peerState, new HookCallback() {
-                @Override
-                protected void afterHookedMethod(HookParam param) {
-                    try {
-                        if (param.args == null || param.args.length == 0) {
-                            return;
-                        }
-                        if (!"kPeerConnected".equals(HookUtil.enumName(param.args[0]))) {
-                            return;
-                        }
-                        if (!HookUtil.feature(ModuleInfo.KEY_SAFE_RELAY)) {
-                            return;
-                        }
-                        final Object vm = param.thisObject;
-                        final SessionState state = session(vm);
-                        synchronized (state) {
-                            if (state.touched || state.autoTried) {
-                                return;
-                            }
-                            state.autoTried = true;
-                        }
-                        final Handler main = new Handler(Looper.getMainLooper());
-                        main.post(new Runnable() {
-                            @Override
-                            public void run() {
-                                if (!HookUtil.feature(ModuleInfo.KEY_SAFE_RELAY)) {
-                                    synchronized (state) {
-                                        // 用户此时改为关闭：本次不自动开启，但不影响后续手动操作
-                                        state.autoTried = false;
-                                    }
-                                    return;
-                                }
-                                AUTO.set(Boolean.TRUE);
-                                try {
-                                    Object result = setter.invoke(vm, Boolean.TRUE);
-                                    ModuleLog.i("安全中转已默认开启: " + presenter.getName()
-                                            + ".J0(true) -> " + result);
-                                } catch (Throwable error) {
-                                    ModuleLog.e("安全中转自动开启失败", error);
-                                } finally {
-                                    AUTO.remove();
-                                }
-                            }
-                        });
-                    } catch (Throwable error) {
-                        ModuleLog.e("安全中转 peer 状态 Hook 异常", error);
-                    }
-                }
-            });
-            ModuleLog.i("已挂钩旧界面安全中转: " + presenter.getName()
-                    + "#" + peerState.getName() + " + " + setter.getName());
-            return true;
+            ModuleLog.i("非局域网连接，默认开启安全中转: " + setter.invoke(presenter, true));
         } catch (Throwable error) {
-            ModuleLog.e("挂钩旧界面安全中转失败: " + presenter.getName(), error);
-            return false;
+            ModuleLog.e("安全中转自动开启失败", error);
         }
     }
 
-    private static SessionState session(Object presenter) {
-        synchronized (SESSIONS) {
-            SessionState state = SESSIONS.get(presenter);
-            if (state == null) {
-                state = new SessionState();
-                SESSIONS.put(presenter, state);
-            }
-            return state;
-        }
+    private static final class Room {
+        WeakReference<Object> presenter = new WeakReference<>(null);
+        Method setter;
+        Session session;
+        boolean connected;
+        boolean pending;
     }
 
-    /** 找 (boolean)->boolean 的 relay setter；4.52/4.53 名为 J0，但不把方法名当唯一条件。 */
-    private static Method findRelaySetter(Class<?> type) {
-        Method byShape = null;
-        for (Method method : type.getDeclaredMethods()) {
-            Class<?>[] parameters = method.getParameterTypes();
-            if (parameters.length != 1 || parameters[0] != boolean.class) {
-                continue;
-            }
-            if (method.getReturnType() != boolean.class || Modifier.isStatic(method.getModifiers())) {
-                continue;
-            }
-            if ("J0".equals(method.getName())) {
-                method.setAccessible(true);
-                return method;
-            }
-            if (byShape == null) {
-                byShape = method;
-            }
-        }
-        if (byShape != null) {
-            byShape.setAccessible(true);
-        }
-        return byShape;
-    }
-
-    /** 找接收 PeerConnectionState 的 S0 方法（按参数类型名，不依赖混淆包名/方法名）。 */
-    private static Method findPeerStateMethod(Class<?> type) {
-        for (Method method : type.getDeclaredMethods()) {
-            Class<?>[] parameters = method.getParameterTypes();
-            if (parameters.length != 1 || Modifier.isStatic(method.getModifiers())) {
-                continue;
-            }
-            String parameterName = parameters[0].getName();
-            if (!parameterName.endsWith("PeerConnectionState")) {
-                continue;
-            }
-            if (method.getReturnType() == void.class) {
-                method.setAccessible(true);
-                return method;
-            }
-        }
-        return null;
-    }
-
-    private static final class SessionState {
-        boolean touched;
-        boolean autoTried;
+    private static final class Session {
+        boolean finished;
     }
 }

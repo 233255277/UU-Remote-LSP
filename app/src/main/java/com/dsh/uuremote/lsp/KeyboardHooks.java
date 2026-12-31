@@ -140,9 +140,7 @@ final class KeyboardHooks {
                     if ("lb.b".equals(modeClass) || "nb.b".equals(modeClass)) {
                         return;
                     }
-                    if (!HookUtil.feature(ModuleInfo.KEY_FULL_KEYBOARD)) {
-                        return;
-                    }
+                    // 即使此时关闭了模块，也必须释放本页已经发出的按键。
                     WeakReference<FullKeyboardView> reference = sLastKeyboardView;
                     FullKeyboardView keyboard = reference == null ? null : reference.get();
                     if (keyboard != null) {
@@ -180,9 +178,6 @@ final class KeyboardHooks {
             @Override
             protected void afterHookedMethod(HookParam param) {
                 try {
-                    if (!HookUtil.feature(ModuleInfo.KEY_FULL_KEYBOARD)) {
-                        return;
-                    }
                     Object fragment = param.thisObject;
                     if (fragment == null || !COMBINED_FRAGMENT.equals(fragment.getClass().getName())) {
                         return;
@@ -217,15 +212,15 @@ final class KeyboardHooks {
     /** 把 FullKeyboardView 的键码事件转换成 UU远程 的 kbd_press/kbd_release 并通过父 Fragment 发送。 */
     private static final class TargetKeySender implements FullKeyboardView.KeyEventListener {
         private final Object fragment;
-        private final ClassLoader classLoader;
         private volatile Object state;
         private volatile Method sendMethod;
         private volatile boolean warned;
         private volatile boolean sendLogged;
+        private final Method encoder;
 
         TargetKeySender(Object fragment, ClassLoader classLoader) {
             this.fragment = fragment;
-            this.classLoader = classLoader;
+            this.encoder = findEncoder(classLoader);
         }
 
         @Override
@@ -314,19 +309,28 @@ final class KeyboardHooks {
         }
 
         /** 4.52: ob.b.d；4.53: qb.b.d。找不到时退回同协议的手写 JSON。 */
-        private String encodeKeyEvent(int keyCode, boolean down) {
+        private static Method findEncoder(ClassLoader classLoader) {
             for (String encoderName : new String[]{"ob.b", "qb.b", "p213ob.b", "p242qb.b"}) {
                 try {
                     Class<?> encoder = Class.forName(encoderName, false, classLoader);
                     Method d = encoder.getMethod("d", int.class, boolean.class);
-                    if (Modifier.isStatic(d.getModifiers())) {
-                        Object raw = d.invoke(null, keyCode, down);
-                        if (raw instanceof String && !((String) raw).isEmpty()) {
-                            return (String) raw;
-                        }
+                    if (Modifier.isStatic(d.getModifiers()) && d.getReturnType() == String.class) {
+                        return d;
                     }
                 } catch (Throwable ignored) {
                     // 尝试下一版本/兜底
+                }
+            }
+            return null;
+        }
+
+        private String encodeKeyEvent(int keyCode, boolean down) {
+            if (encoder != null) {
+                try {
+                    Object raw = encoder.invoke(null, keyCode, down);
+                    if (raw instanceof String && !((String) raw).isEmpty()) return (String) raw;
+                } catch (ReflectiveOperationException | RuntimeException ignored) {
+                    // 编码器不匹配时仍然发送同协议的按键消息。
                 }
             }
             return "{\"interrept\":true,\"action\":\"" + (down ? "kbd_press" : "kbd_release")
